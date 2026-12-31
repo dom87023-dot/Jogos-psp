@@ -5,9 +5,9 @@ CFLAGS = -O2 -G0 -Wall
 BUILD_PRX = 1
 
 EXTRA_TARGETS = EBOOT.PBP
-PSP_EBOOT_TITLE = Teste de Tiro
+PSP_EBOOT_TITLE = Operacao Selva
 
-LIBS = -lpspge
+LIBS = -lpspge -lpspaudio
 
 PSPSDK = $(shell psp-config --pspsdk-path)
 include $(PSPSDK)/lib/build.mak
