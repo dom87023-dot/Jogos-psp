@@ -156,6 +156,23 @@ static int cobertura(int bx, int by, int fase) {
         if (obstaculo(i, fase, &x, &y, &l) && bx >= x && bx <= x + l && by > y && by <= CH) return 1;
     return 0;
 }
+/* Testa todo o segmento, nao apenas a posicao final: evita atravessar caixas em alta velocidade. */
+static int trajeto_bloqueado(int x0, int y0, int x1, int y1, int fase) {
+    int dx = x1 - x0, dy = y1 - y0;
+    int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
+    int passos = (ax > ay ? ax : ay) / 3 + 1;
+    int k;
+    for (k = 1; k <= passos; k++) {
+        int x = x0 + dx * k / passos;
+        int y = y0 + dy * k / passos;
+        if (cobertura(x, y, fase)) return 1;
+    }
+    return 0;
+}
+static int linha_livre(int x0, int y0, int x1, int y1, int fase) {
+    return !trajeto_bloqueado(x0, y0, x1, y1, fase);
+}
+static int abs_i(int v) { return v < 0 ? -v : v; }
 static void disco(int cx, int cy, int r, unsigned int c, int meio) {
     int y, x, i;
     for (y = -r; y <= r; y++) {
@@ -174,6 +191,14 @@ static void fogo_efeito(int x, int y, int t, int g) {
     int i, k = g + 1;
     if (t < 5) disco(x, y, 8 * k - t * 2, RGB(255, 255, 230), 0);
     if (t < 9 && g > 1) {
+        int rr = 5 + t * 3, xx, yy;
+        /* Onda de choque pixelada, expandindo e desaparecendo. */
+        for (yy = -rr; yy <= rr; yy++)
+            for (xx = -rr; xx <= rr; xx++) {
+                int dist = xx * xx + yy * yy;
+                if (dist <= rr * rr && dist >= (rr - 2) * (rr - 2) && x + xx >= 0 && x + xx < W && y + yy >= 0 && y + yy < H)
+                    buf[(y + yy) * 512 + x + xx] = RGB(255, 205 - t * 12, 90);
+            }
         for (i = 0; i < 12; i++) disco(x + d[i][0] * (t + 2) / 2, y + d[i][1] * (t + 2) / 3, 2, RGB(255, 245, 200), 1);
     }
     for (i = 0; i < 2 + g * 2; i++) {
@@ -301,7 +326,7 @@ int main(void) {
             }
             if ((novo & mapa[2]) && !gran.on && granadas) {
                 granadas--; lanca = 14;
-                gran.on = 1; gran.x = px + 14 * lado; gran.y = py - (agacha ? 30 : 46); gran.vx = (anda ? 10 : 8) * lado; gran.vy = -10;
+                gran.on = 1; gran.x = px + 14 * lado; gran.y = py - (agacha ? 30 : 46); gran.vx = (anda ? 13 : 11) * lado; gran.vy = -11;
             }
             if (!chefe && cam >= FIMFASE) {
                 chefe = 1; aviso = 90; cx = cam + W + 90;
@@ -342,13 +367,24 @@ int main(void) {
                 if (o->y >= chao) { o->y = chao; o->vy = 0; }
                 if (!passo && d < 300 && d > -300) {
                     int ciclo = 100 - fase * 15;
-                    if (++o->t % ciclo == 1) o->baixo = (o->t / ciclo + i) & 1;
-                    if (o->t % ciclo == 30) {
+                    if (++o->t % ciclo == 30) {
                         Obj *sh = livre(bala, NT);
-                        if (sh) {
-                                                        sh->on = 1; sh->x = o->x + 30 * o->vx; sh->y = o->y - (o->baixo ? 27 : 52);
-                            sh->vx = (4 + fase) * o->vx; sh->t = 0;
-                            sh->vy = 0;
+                        int sx = o->x + 25 * o->vx;
+                        int sy = o->y - 48;
+                        int alvo_y = py - (agacha ? 27 : 42);
+                        int dy = alvo_y - sy;
+                        int velocidade = 4 + fase;
+                        int vy_tiro = 0;
+                        /* Mira fotografada no disparo; o projétil nunca persegue o jogador. */
+                        if (abs_i(dy) >= 30) {
+                            vy_tiro = dy * velocidade / (abs_i(d) > 1 ? abs_i(d) : 1);
+                            if (vy_tiro > 5) vy_tiro = 5;
+                            if (vy_tiro < -5) vy_tiro = -5;
+                            if (vy_tiro == 0) vy_tiro = dy > 0 ? 1 : -1;
+                        }
+                        if (sh && linha_livre(sx, sy, px, alvo_y, fase)) {
+                            sh->on = 1; sh->x = sx; sh->y = sy;
+                            sh->vx = velocidade * o->vx; sh->vy = vy_tiro; sh->t = 0;
                         }
                     }
                 }
@@ -368,8 +404,9 @@ int main(void) {
             for (i = 0; i < NT; i++) {
                 Obj *o = &tiro[i];
                 if (o->on) {
+                    int ox = o->x, oy = o->y;
                     o->x += o->vx; o->y += o->vy;
-                    if (cobertura(o->x, o->y, fase)) o->on = 0;
+                    if (trajeto_bloqueado(ox, oy, o->x, o->y, fase)) o->on = 0;
                     if (o->x < cam - 10 || o->x > cam + W + 10 || o->y < 0 || o->y > CH) o->on = 0;
                     for (j = 0; o->on && j < NI; j++)
                         if (ini[j].on && !ini[j].morre && o->x > ini[j].x - 18 && o->x < ini[j].x + 18 && o->y > ini[j].y - 64 && o->y < ini[j].y) {
@@ -381,28 +418,29 @@ int main(void) {
                 }
                 o = &bala[i];
                 if (o->on) {
-                    o->x += o->vx;
-                                        o->y += o->vy;
-                    if (o->x < cam - 10 || o->x > cam + W + 40 || o->y > CH) { o->on = 0; }
-                    if (cobertura(o->x, o->y, fase)) o->on = 0;
+                    int ox = o->x, oy = o->y;
+                    o->x += o->vx; o->y += o->vy;
+                    if (o->x < cam - 10 || o->x > cam + W + 40 || o->y < 0 || o->y > CH) o->on = 0;
+                    if (trajeto_bloqueado(ox, oy, o->x, o->y, fase)) o->on = 0;
                     if (o->on && !inv && o->x > px - 10 && o->x < px + 10 && o->y > py - (agacha ? 40 : 60) && o->y < py) {
                         o->on = 0; vidas--; inv = 90;
                     }
                 }
             }
             if (gran.on) {
+                int gx0 = gran.x, gy0 = gran.y;
                 gran.x += gran.vx; gran.vy++; gran.y += gran.vy;
-                int boomg = gran.y >= CH - 4 || cobertura(gran.x, gran.y, fase) || (chefe && !cmorre && gran.x > cx - 50 && gran.y > CH - 92);
+                int boomg = gran.y >= CH - 4 || trajeto_bloqueado(gx0, gy0, gran.x, gran.y, fase) || (chefe && !cmorre && gran.x > cx - 50 && gran.y > CH - 92);
                 for (j = 0; j < NI; j++)
                     if (ini[j].on && !ini[j].morre && gran.x > ini[j].x - 18 && gran.x < ini[j].x + 18 && gran.y > ini[j].y - 64 && gran.y < ini[j].y) boomg = 1;
                 if (boomg) {
                     gran.on = 0;
                     explode(gran.x, gran.y - 14, 3); treme = 14;
                     for (j = 0; j < NI; j++)
-                        if (ini[j].on && !ini[j].morre && ini[j].x > gran.x - 65 && ini[j].x < gran.x + 65 && ini[j].y > gran.y - 70 && ini[j].y < gran.y + 90) {
+                        if (ini[j].on && !ini[j].morre && ini[j].x > gran.x - 85 && ini[j].x < gran.x + 85 && ini[j].y > gran.y - 85 && ini[j].y < gran.y + 100 && linha_livre(gran.x, gran.y, ini[j].x, ini[j].y - 30, fase)) {
                             ini[j].morre = 1; mortos++; pontos += 100;
                         }
-                    if (chefe && !cmorre && gran.x > cx - 80 && gran.x < cx + 80) { cvida -= 8; bate = 6; }
+                    if (chefe && !cmorre && gran.x > cx - 95 && gran.x < cx + 95 && linha_livre(gran.x, gran.y, cx, CH - 55, fase)) { cvida -= 8; bate = 6; }
                 }
             }
             if (chefe && !cmorre && cvida <= 0) { cvida = 0; cmorre = 1; pontos += 2000; }
@@ -449,8 +487,10 @@ int main(void) {
             }
             for (i = 0; i < NT; i++) {
                 if (tiro[i].on) {
-                    ret(tiro[i].x - cam - 5, tiro[i].y - 2, 10, 4, RGB(255, 140, 20));
-                    ret(tiro[i].x - cam - 2, tiro[i].y - 1, 5, 2, RGB(255, 255, 200));
+                    int bx = tiro[i].x - cam, by = tiro[i].y;
+                    ret(bx - tiro[i].vx / 2 - 3, by - tiro[i].vy / 2, 5, 2, RGB(255, 105, 25));
+                    ret(bx - 4, by - 2, 9, 4, RGB(255, 140, 20));
+                    ret(bx - 2, by - 1, 5, 2, RGB(255, 255, 200));
                 }
                 if (bala[i].on) {
                     int r = bala[i].t ? 7 : 4;
@@ -458,7 +498,11 @@ int main(void) {
                     ret(bala[i].x - cam - r / 2 + 1, bala[i].y - r / 2 + 1, r - 2, r - 2, RGB(255, 70, 50));
                 }
             }
-            if (gran.on) spr(GRAN, gran.x - cam, gran.y + 7, 1, 0);
+            if (gran.on) {
+                ret(gran.x - cam - gran.vx / 2, gran.y - 2, 2, 2, RGB(255, 190, 70));
+                ret(gran.x - cam - gran.vx, gran.y + 1, 2, 2, RGB(220, 110, 35));
+                spr(GRAN, gran.x - cam, gran.y + 7, 1, 0);
+            }
         }
         for (i = 0; i < 8; i++)
             if (boom[i].on) {
