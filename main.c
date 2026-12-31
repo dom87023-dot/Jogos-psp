@@ -35,7 +35,8 @@ static void ret(int x, int y, int l, int a, unsigned int c) {
 }
 __asm__(".section .rodata\n.balign 4\n.global arte\narte:\n.incbin \"arte.bin\"\n.previous\n");
 extern const unsigned char arte[];
-enum { HERO = 0, SOLD = 8, TANK = 16, GRAN = 24, BG = 25, TITULO = 27, APERTE, FASE1, FIM = 32, VIT, CHEFE, AGACHA = 35, PLAT, BLOCO, MIRA };
+enum { HERO = 0, SOLD = 8, TANK = 16, GRAN = 24, BG = 25, TITULO = 27, APERTE, FASE1, FIM = 32, VIT, CHEFE, AGACHA = 35, PLAT, BLOCO, MIRA, TXT = 46 };
+enum { T_JOGAR = TXT, T_CONTR, T_FACIL, T_NORMAL, T_DIFIC, T_CONT, T_REIN, T_SAIR, T_PAUSA, T_PULAR, T_ATIRAR, T_GRAN, T_VOLTAR, T_APERTE, T_BOTAO };
 #define FIMFASE 3600
 #define LF (W * 4)
 
@@ -146,16 +147,58 @@ typedef struct { int on, x, y, vx, vy, t, morre, baixo, parado; } Obj;
 #define NT 16
 #define NI 6
 static Obj tiro[NT], bala[NT], ini[NI], gran, boom[8];
-enum { MENU, JOGO, PERDEU, VENCEU };
+enum { MENU, JOGO, PERDEU, VENCEU, PAUSA, CONTROLES };
+static const unsigned int botoes[6] = { PSP_CTRL_CROSS, PSP_CTRL_SQUARE, PSP_CTRL_CIRCLE, PSP_CTRL_TRIANGLE, PSP_CTRL_LTRIGGER, PSP_CTRL_RTRIGGER };
+/* caixotes param tiros e granadas */
+static int cobertura(int bx, int by, int fase) {
+    int i, x, y, l;
+    for (i = 0; i < NOBS; i++)
+        if (obstaculo(i, fase, &x, &y, &l) && bx >= x && bx <= x + l && by > y && by <= CH) return 1;
+    return 0;
+}
+static void disco(int cx, int cy, int r, unsigned int c, int meio) {
+    int y, x, i;
+    for (y = -r; y <= r; y++) {
+        if (cy + y < 0 || cy + y >= H) continue;
+        for (x = 0; x * x + y * y <= r * r; x++);
+        for (i = cx - x + 1; i < cx + x; i++) {
+            if (i < 0 || i >= W) continue;
+            unsigned int *p = &buf[(cy + y) * 512 + i];
+            *p = meio ? (((*p >> 1) & 0x7F7F7F) + ((c >> 1) & 0x7F7F7F)) | 0xFF000000u : c;
+        }
+    }
+}
+/* explosao: clarao, onda, bolas de fogo, fumaca e fagulhas; g = tamanho (1 ou 3) */
+static void fogo_efeito(int x, int y, int t, int g) {
+    static const signed char d[12][2] = { {0,-10},{7,-7},{10,0},{6,5},{-6,5},{-10,0},{-7,-7},{3,-3},{-3,-4},{9,-9},{-9,-9},{0,-6} };
+    int i, k = g + 1;
+    if (t < 5) disco(x, y, 8 * k - t * 2, RGB(255, 255, 230), 0);
+    if (t < 9 && g > 1) {
+        for (i = 0; i < 12; i++) disco(x + d[i][0] * (t + 2) / 2, y + d[i][1] * (t + 2) / 3, 2, RGB(255, 245, 200), 1);
+    }
+    for (i = 0; i < 2 + g * 2; i++) {
+        int px = x + d[i][0] * k * (t + 4) / 40, py = y + d[i][1] * k * (t + 4) / 40 - t / 2;
+        int r = 3 * k + t / 3 - (t > 18 ? (t - 18) : 0);
+        if (r < 1) continue;
+        if (t < 16) {
+            disco(px, py, r, RGB(200, 50, 20), 0);
+            disco(px, py - 1, r * 2 / 3, RGB(255, 140, 20), 0);
+            if (t < 11) disco(px, py - 2, r / 3, RGB(255, 230, 90), 0);
+        } else disco(px, py - (t - 16), r, RGB(70, 65, 65), 1);
+    }
+    if (t < 22)
+        for (i = 0; i < 4 + g * 2; i++)
+            ret(x + d[i][0] * t * k / 9, y + d[i][1] * t * k / 9 + t * t / 14, 3, 3, i & 1 ? RGB(255, 220, 80) : RGB(255, 120, 30));
+}
 
 static Obj *livre(Obj *v, int n) {
     int i;
     for (i = 0; i < n; i++) if (!v[i].on) return &v[i];
     return NULL;
 }
-static void explode(int x, int y) {
+static void explode(int x, int y, int g) {
     Obj *e = livre(boom, 8);
-    if (e) { e->on = 1; e->x = x; e->y = y; e->t = 0; }
+    if (e) { e->on = 1; e->x = x; e->y = y; e->t = 0; e->vx = g; }
 }
 
 int main(void) {
@@ -171,6 +214,8 @@ int main(void) {
     int mortos = 0, aviso = 0, chefe = 0, cx = 0, cvida = 0, cmax = 1, cmorre = 0, bate = 0, i, j;
     unsigned int antes = 0;
     int agacha = 0, baixo = 0, mira = 0, noar = 0, prox = 0, fogo = 0;
+    int sel = 0, volta = MENU, espera_botao = 0, dif = 1, treme = 0;
+    unsigned int mapa[3] = { PSP_CTRL_CROSS, PSP_CTRL_SQUARE, PSP_CTRL_CIRCLE };
     carrega(0);
 
     while (rodando) {
@@ -178,10 +223,38 @@ int main(void) {
         sceCtrlReadBufferPositive(&c, 1);
         unsigned int b = c.Buttons, novo = b & ~antes;
         antes = b;
-        t++;
+        if (estado != PAUSA) t++;
         int nova = -1;
         if (estado != JOGO) {
-            if (novo & PSP_CTRL_START) { estado = JOGO; vidas = 5; pontos = 0; nova = 0; }
+            int itens = estado == MENU ? 3 : estado == PAUSA ? 4 : 4;
+            int ok = (novo & (PSP_CTRL_CROSS | PSP_CTRL_START)) != 0;
+            if (estado == PERDEU || estado == VENCEU) {
+                if (ok && (novo & PSP_CTRL_START)) { estado = MENU; sel = 0; }
+            } else if (espera_botao) {
+                for (i = 0; i < 6; i++)
+                    if (novo & botoes[i]) {
+                        for (j = 0; j < 3; j++) if (mapa[j] == botoes[i]) mapa[j] = mapa[sel];
+                        mapa[sel] = botoes[i]; espera_botao = 0; break;
+                    }
+            } else {
+                if (novo & PSP_CTRL_UP) sel = (sel + itens - 1) % itens;
+                if (novo & PSP_CTRL_DOWN) sel = (sel + 1) % itens;
+                if (estado == MENU && ok) {
+                    if (sel == 0) { estado = JOGO; vidas = 7 - dif * 2; pontos = 0; nova = 0; }
+                    else if (sel == 1) { estado = CONTROLES; volta = MENU; sel = 0; }
+                    else dif = (dif + 1) % 3;
+                } else if (estado == PAUSA) {
+                    if ((novo & PSP_CTRL_START) || (ok && sel == 0)) estado = JOGO;
+                    else if (ok && sel == 1) { estado = CONTROLES; volta = PAUSA; sel = 0; }
+                    else if (ok && sel == 2) { estado = JOGO; vidas = 7 - dif * 2; nova = fase; }
+                    else if (ok) { estado = MENU; sel = 0; }
+                } else if (estado == CONTROLES && ok) {
+                    if (sel == 3) { estado = volta; sel = 1; }
+                    else espera_botao = 1;
+                }
+            }
+        } else if (novo & PSP_CTRL_START) {
+            estado = PAUSA; sel = 0;
         } else {
             anda = 0;
             cima = (b & PSP_CTRL_UP) || c.Ly < 60;
@@ -198,7 +271,7 @@ int main(void) {
                     if (!parede(nx, py, fase)) px = nx;
                 }
             }
-            if ((novo & PSP_CTRL_CROSS) && !noar) {
+            if ((novo & mapa[0]) && !noar) {
                 if (agacha && py < CH) { py += 4; vy = 1; } else vy = -13; /* desce da plataforma */
             }
             {
@@ -215,7 +288,7 @@ int main(void) {
             if (inv) inv--;
             if (aviso) aviso--;
             if (fogo) fogo--;
-            if ((b & PSP_CTRL_SQUARE) && !espera) {
+            if ((b & mapa[1]) && !espera) {
                 Obj *o = livre(tiro, NT);
                 if (o) {
                     o->on = 1; espera = 7; fogo = 10;
@@ -226,9 +299,9 @@ int main(void) {
                     o->vy = mira == 1 ? -8 : mira == 2 ? -11 : mira == 3 ? 8 : 0;
                 }
             }
-            if ((novo & PSP_CTRL_CIRCLE) && !gran.on && granadas) {
+            if ((novo & mapa[2]) && !gran.on && granadas) {
                 granadas--; lanca = 14;
-                gran.on = 1; gran.x = px + 14 * lado; gran.y = py - (agacha ? 30 : 46); gran.vx = 5 * lado; gran.vy = -9;
+                gran.on = 1; gran.x = px + 14 * lado; gran.y = py - (agacha ? 30 : 46); gran.vx = (anda ? 10 : 8) * lado; gran.vy = -10;
             }
             if (!chefe && cam >= FIMFASE) {
                 chefe = 1; aviso = 90; cx = cam + W + 90;
@@ -273,10 +346,9 @@ int main(void) {
                     if (o->t % ciclo == 30) {
                         Obj *sh = livre(bala, NT);
                         if (sh) {
-                            int inc = (py - o->y) / 30;
-                            sh->on = 1; sh->x = o->x + 30 * o->vx; sh->y = o->y - (o->baixo ? 27 : 52);
+                                                        sh->on = 1; sh->x = o->x + 30 * o->vx; sh->y = o->y - (o->baixo ? 27 : 52);
                             sh->vx = (4 + fase) * o->vx; sh->t = 0;
-                            sh->vy = inc > 3 ? 3 : inc < -3 ? -3 : inc; /* mira no heroi */
+                            sh->vy = 0;
                         }
                     }
                 }
@@ -286,7 +358,7 @@ int main(void) {
                 if (cx > alvo) cx -= 2; else if (cx < alvo) cx += 1;
                 if (cx < cam + W && t % (80 - fase * 15) == 0) {
                     Obj *s = livre(bala, NT);
-                    if (s) { s->on = 1; s->x = cx - 62; s->y = CH - 66; s->vx = -4 - fase; s->vy = 0; s->t = 1; }
+                    if (s) { s->on = 1; s->x = cx - 62; s->y = CH - 48; s->vx = -4 - fase; s->vy = 0; s->t = 1; }
                 }
                 if (!inv && px > cx - 55 && py > CH - 70) { vidas--; inv = 90; px = cx - 100; }
             } else if (chefe && ++cmorre > 100) {
@@ -297,34 +369,35 @@ int main(void) {
                 Obj *o = &tiro[i];
                 if (o->on) {
                     o->x += o->vx; o->y += o->vy;
+                    if (cobertura(o->x, o->y, fase)) o->on = 0;
                     if (o->x < cam - 10 || o->x > cam + W + 10 || o->y < 0 || o->y > CH) o->on = 0;
                     for (j = 0; o->on && j < NI; j++)
                         if (ini[j].on && !ini[j].morre && o->x > ini[j].x - 18 && o->x < ini[j].x + 18 && o->y > ini[j].y - 64 && o->y < ini[j].y) {
                             o->on = 0; ini[j].morre = 1; mortos++; pontos += 100;
                         }
                     if (o->on && chefe && !cmorre && o->x > cx - 50 && o->x < cx + 60 && o->y > CH - 92) {
-                        o->on = 0; cvida--; bate = 3; explode(o->x, o->y);
+                        o->on = 0; cvida--; bate = 3; explode(o->x, o->y, 1);
                     }
                 }
                 o = &bala[i];
                 if (o->on) {
                     o->x += o->vx;
-                    if (o->t && t % 4 == 0 && o->vy < 2) o->vy++; /* obus do tanque cai */
-                    o->y += o->vy;
-                    if (o->x < cam - 10 || o->x > cam + W + 40 || o->y > CH) { if (o->y > CH) explode(o->x, CH - 6); o->on = 0; }
-                    if (!inv && o->x > px - 10 && o->x < px + 10 && o->y > py - (agacha ? 40 : 60) && o->y < py) {
+                                        o->y += o->vy;
+                    if (o->x < cam - 10 || o->x > cam + W + 40 || o->y > CH) { o->on = 0; }
+                    if (cobertura(o->x, o->y, fase)) o->on = 0;
+                    if (o->on && !inv && o->x > px - 10 && o->x < px + 10 && o->y > py - (agacha ? 40 : 60) && o->y < py) {
                         o->on = 0; vidas--; inv = 90;
                     }
                 }
             }
             if (gran.on) {
                 gran.x += gran.vx; gran.vy++; gran.y += gran.vy;
-                int boomg = gran.y >= CH - 4 || (chefe && !cmorre && gran.x > cx - 50 && gran.y > CH - 92);
+                int boomg = gran.y >= CH - 4 || cobertura(gran.x, gran.y, fase) || (chefe && !cmorre && gran.x > cx - 50 && gran.y > CH - 92);
                 for (j = 0; j < NI; j++)
                     if (ini[j].on && !ini[j].morre && gran.x > ini[j].x - 18 && gran.x < ini[j].x + 18 && gran.y > ini[j].y - 64 && gran.y < ini[j].y) boomg = 1;
                 if (boomg) {
                     gran.on = 0;
-                    explode(gran.x - 18, gran.y - 8); explode(gran.x + 18, gran.y - 18); explode(gran.x, gran.y - 34);
+                    explode(gran.x, gran.y - 14, 3); treme = 14;
                     for (j = 0; j < NI; j++)
                         if (ini[j].on && !ini[j].morre && ini[j].x > gran.x - 65 && ini[j].x < gran.x + 65 && ini[j].y > gran.y - 70 && ini[j].y < gran.y + 90) {
                             ini[j].morre = 1; mortos++; pontos += 100;
@@ -342,12 +415,13 @@ int main(void) {
             gran.on = 0; px = 80; py = CH; vy = 0; cam = 0; prox = 0; lado = 1; granadas = 10; mortos = 0; chefe = 0; inv = 90; aviso = 90;
         }
 
+        int tx = 0;
+        if (treme && estado != PAUSA) { tx = (treme-- & 2) ? 5 : -5; cam += tx; if (cam < 0) { cam -= tx; tx = 0; } }
         cenario(cam);
-        if (estado == MENU) {
-            centro(TITULO, 70);
+        if (estado == MENU || (estado == CONTROLES && volta == MENU)) {
+            centro(TITULO, 46);
             spr(HERO + t / 7 % 4, 150, CH, 1, 0);
             spr(TANK + t / 7 % 4, 370, CH, -1, 0);
-            if (t % 60 < 40) centro(APERTE, 140);
         } else {
             desenha_obstaculos(cam, fase);
             if (chefe) {
@@ -388,13 +462,8 @@ int main(void) {
         }
         for (i = 0; i < 8; i++)
             if (boom[i].on) {
-                int r = 4 + boom[i].t, x = boom[i].x - cam, y = boom[i].y, k;
-                for (k = -r; k <= r; k++) {
-                    int l = r - (k * k) / (r + 1);
-                    ret(x - l, y + k, l * 2, 1, RGB(230, 80, 20));
-                    if (k > -r / 2 && k < r / 2) ret(x - l / 2, y + k, l, 1, RGB(255, 200, 60));
-                }
-                if (++boom[i].t > 12) boom[i].on = 0;
+                fogo_efeito(boom[i].x - cam, boom[i].y, boom[i].t, boom[i].vx);
+                if (estado != PAUSA && ++boom[i].t > 30) boom[i].on = 0;
             }
         if (estado != MENU) {
             for (i = 0; i < vidas; i++) { ret(8 + i * 18, 8, 14, 14, RGB(20, 10, 10)); ret(10 + i * 18, 10, 10, 10, RGB(225, 45, 45)); }
@@ -406,6 +475,26 @@ int main(void) {
             if (estado == PERDEU || estado == VENCEU) {
                 centro(estado == PERDEU ? FIM : VIT, 110);
                 centro(APERTE, 160);
+            }
+        }
+
+        cam -= tx;
+        if (estado == MENU || estado == PAUSA || estado == CONTROLES) {
+            int n = estado == MENU ? 3 : 4, y0 = estado == MENU ? 62 : 58;
+            ret(130, y0 - 6, 220, n * 26 + 8 + (estado == MENU ? 0 : 28), RGB(25, 20, 30));
+            if (estado == PAUSA) centro(T_PAUSA, y0 + 16);
+            if (estado == CONTROLES) centro(espera_botao ? T_APERTE : T_CONTR, y0 + 16);
+            if (estado != MENU) y0 += 26;
+            for (i = 0; i < n; i++) {
+                int y = y0 + i * 26;
+                if (i == sel) ret(140, y, 200, 22, espera_botao ? RGB(200, 60, 40) : RGB(190, 120, 30));
+                if (estado == MENU) centro(i == 0 ? T_JOGAR : i == 1 ? T_CONTR : T_FACIL + dif, y + 20);
+                else if (estado == PAUSA) centro(i == 0 ? T_CONT : i == 1 ? T_CONTR : i == 2 ? T_REIN : T_SAIR, y + 20);
+                else if (i == 3) centro(T_VOLTAR, y + 20);
+                else {
+                    spr(T_PULAR + i, 185, y + 20, 1, 0);
+                    for (j = 0; j < 6; j++) if (mapa[i] == botoes[j]) spr(T_BOTAO + j, 290, y + 20, 1, 0);
+                }
             }
         }
 
