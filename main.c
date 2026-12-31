@@ -39,7 +39,7 @@ enum { HERO = 0, SOLD = 8, TANK = 16, GRAN = 24, BG = 25, TITULO = 27, APERTE, F
 enum { T_JOGAR = TXT, T_CONTR, T_FACIL, T_NORMAL, T_DIFIC, T_CONT, T_REIN, T_SAIR, T_PAUSA, T_PULAR, T_ATIRAR, T_GRAN, T_VOLTAR, T_APERTE, T_BOTAO };
 enum { FACA = 66, CIMA = 70, T_PERS = 74, T_AZUL };
 enum { BG2 = 79, PLAT2 = 82, FASE4 = 85 };
-enum { BIA = 86, T_BIA = 110, SOMBRA = 111, T_SOMBRA = 135 };
+enum { BIA = 86, T_BIA = 110, SOMBRA = 111, T_SOMBRA = 135, T_BRUTO = 136 };
 static int pele; /* personagem escolhido */
 #define FIMFASE 3600
 #define LF (W * 4)
@@ -65,14 +65,6 @@ static void spr(int n, int x, int y, int lado, int branco) {
         if (y + j < 0 || y + j >= H) continue;
         for (i = 0; i < w; i++) {
             unsigned int c = p[j * w + (lado > 0 ? i : w - 1 - i)];
-            if (pele && (n < 8 || (n >= 38 && n < 46) || (n >= FACA && n < T_PERS))) {
-                int r = c & 255, g = c >> 8 & 255, b = c >> 16 & 255;
-                if (b > r + 40 && b > g + 20) {
-                    if (pele == 1) c = RGB(b, g / 3, r);
-                    else if (pele == 2) c = RGB(r, b * 4 / 5, r / 2);
-                    else c = RGB(b / 4, b / 4, b / 3);
-                }
-            }
             if ((c >> 24) && x + i >= 0 && x + i < W) buf[(y + j) * 512 + x + i] = branco ? 0xFFFFFFFFu : c;
         }
     }
@@ -245,7 +237,7 @@ int main(void) {
         int nova = -1;
         if (estado != JOGO) {
             int itens = 4;
-            if (estado == MENU && sel == 1 && (novo & (PSP_CTRL_LEFT | PSP_CTRL_RIGHT))) pele = (pele + ((novo & PSP_CTRL_LEFT) ? 5 : 1)) % 6;
+            if (estado == MENU && sel == 1 && (novo & (PSP_CTRL_LEFT | PSP_CTRL_RIGHT))) pele = (novo & PSP_CTRL_LEFT) ? (pele == 0 ? 5 : pele == 5 ? 4 : 0) : (pele == 0 ? 4 : pele == 4 ? 5 : 0);
             int ok = (novo & (PSP_CTRL_CROSS | PSP_CTRL_START)) != 0;
             if (estado == PERDEU || estado == VENCEU) {
                 if (ok && (novo & PSP_CTRL_START)) { estado = MENU; sel = 0; }
@@ -260,7 +252,7 @@ int main(void) {
                 if (novo & PSP_CTRL_DOWN) sel = (sel + 1) % itens;
                 if (estado == MENU && ok) {
                     if (sel == 0) { estado = JOGO; vidas = 7 - dif * 2; pontos = 0; nova = 0; }
-                    else if (sel == 1) pele = (pele + 1) % 6;
+                    else if (sel == 1) pele = pele == 0 ? 4 : pele == 4 ? 5 : 0;
                     else if (sel == 2) { estado = CONTROLES; volta = MENU; sel = 0; }
                     else dif = (dif + 1) % 3;
                 } else if (estado == PAUSA) {
@@ -530,7 +522,7 @@ int main(void) {
             for (i = 0; i < n; i++) {
                 int y = y0 + i * 26;
                 if (i == sel) ret(140, y, 200, 22, espera_botao ? RGB(200, 60, 40) : RGB(190, 120, 30));
-                if (estado == MENU && i == 1) { spr(T_PERS, 195, y + 20, 1, 0); spr(pele == 5 ? T_SOMBRA : pele == 4 ? T_BIA : T_AZUL + pele, 295, y + 20, 1, 0); }
+                if (estado == MENU && i == 1) { spr(T_PERS, 195, y + 20, 1, 0); spr(pele == 5 ? T_SOMBRA : pele == 4 ? T_BIA : T_BRUTO, 295, y + 20, 1, 0); }
                 else if (estado == MENU) centro(i == 0 ? T_JOGAR : i == 2 ? T_CONTR : T_FACIL + dif, y + 20);
                 else if (estado == PAUSA) centro(i == 0 ? T_CONT : i == 1 ? T_CONTR : i == 2 ? T_REIN : T_SAIR, y + 20);
                 else if (i == 3) centro(T_VOLTAR, y + 20);
