@@ -38,6 +38,7 @@ extern const unsigned char arte[];
 enum { HERO = 0, SOLD = 8, TANK = 16, GRAN = 24, BG = 25, TITULO = 27, APERTE, FASE1, FIM = 32, VIT, CHEFE, AGACHA = 35, PLAT, BLOCO, MIRA, TXT = 46 };
 enum { T_JOGAR = TXT, T_CONTR, T_FACIL, T_NORMAL, T_DIFIC, T_CONT, T_REIN, T_SAIR, T_PAUSA, T_PULAR, T_ATIRAR, T_GRAN, T_VOLTAR, T_APERTE, T_BOTAO };
 enum { FACA = 66, CIMA = 70, T_PERS = 74, T_AZUL };
+enum { BG2 = 79, PLAT2 = 82, FASE4 = 85 };
 static int pele; /* personagem escolhido */
 #define FIMFASE 3600
 #define LF (W * 4)
@@ -73,17 +74,13 @@ static void centro(int n, int y) {
 static unsigned int fundo[H][LF];
 /* quatro trechos: cenario A, A espelhado, cenario B, B espelhado */
 static void carrega(int fase) {
-    static const int tom[3][3] = { {256, 256, 256}, {282, 200, 165}, {110, 140, 205} };
     int x, y, k;
     for (k = 0; k < 4; k++) {
-        const int *e = (const int *)(arte + 4 + (BG + ((k / 2 + fase) & 1)) * 16);
-        const unsigned char *p = arte + e[3];
+        int n = fase ? BG2 + fase - 1 : BG + (k / 2);
+        const int *e = (const int *)(arte + 4 + n * 16);
+        const unsigned int *p = (const unsigned int *)(arte + e[3]);
         for (y = 0; y < H; y++)
-            for (x = 0; x < W; x++) {
-                const unsigned char *c = p + (y * W + ((k & 1) ? W - 1 - x : x)) * 4;
-                int r = c[0] * tom[fase][0] >> 8, g = c[1] * tom[fase][1] >> 8, b = c[2] * tom[fase][2] >> 8;
-                fundo[y][k * W + x] = RGB(r > 255 ? 255 : r, g, b);
-            }
+            for (x = 0; x < W; x++) fundo[y][k * W + x] = p[y * W + ((k & 1) ? W - 1 - x : x)] | 0xFF000000u;
     }
 }
 /* paisagem anda na metade da velocidade; o chao acompanha a camera */
@@ -125,7 +122,7 @@ static int parede(int px, int pes, int fase) {
     return 0;
 }
 static void desenha_obstaculos(int cam, int fase) {
-    const int *ep = (const int *)(arte + 4 + PLAT * 16);
+    const int *ep = (const int *)(arte + 4 + (fase ? PLAT2 + fase - 1 : PLAT) * 16);
     const unsigned int *tex = (const unsigned int *)(arte + ep[3]);
     int i, x, y, l, u, v;
     for (i = 0; i < NOBS; i++) {
@@ -353,7 +350,7 @@ int main(void) {
                     prox++;
                 }
             }
-            if (!chefe && t % (110 - fase * 15) == 0) {
+            if (!chefe && t % (110 - fase * 10) == 0) {
                 Obj *o = livre(ini, NI);
                 if (o) { memset(o, 0, sizeof *o); o->on = 1; o->x = cam + W + 30; o->y = CH; o->vx = -1; }
             }
@@ -374,7 +371,7 @@ int main(void) {
                 o->y += o->vy;
                 if (o->y >= chao) { o->y = chao; o->vy = 0; }
                 if (!passo && d < 300 && d > -300) {
-                    int ciclo = 100 - fase * 15;
+                    int ciclo = 100 - fase * 10;
                     if (++o->t % ciclo == 1) o->baixo = (o->t / ciclo + i) & 1;
                     if (o->t % ciclo == 30) {
                         Obj *sh = livre(bala, NT);
@@ -389,13 +386,13 @@ int main(void) {
             if (chefe && cmorre == 0) {
                 int alvo = cam + 390 - (t / 180 % 2) * 80;
                 if (cx > alvo) cx -= 2; else if (cx < alvo) cx += 1;
-                if (cx < cam + W && t % (80 - fase * 15) == 0) {
+                if (cx < cam + W && t % (80 - fase * 10) == 0) {
                     Obj *s = livre(bala, NT);
                     if (s) { s->on = 1; s->x = cx - 62; s->y = CH - 48; s->vx = -4 - fase; s->vy = 0; s->t = 1; }
                 }
                 if (!inv && px > cx - 55 && py > CH - 70) { vidas--; inv = 90; px = cx - 100; }
             } else if (chefe && ++cmorre > 100) {
-                if (fase == 2) estado = VENCEU; else nova = fase + 1;
+                if (fase == 3) estado = VENCEU; else nova = fase + 1;
             }
             bate = chefe && !cmorre && bate > 0 ? bate - 1 : 0;
             for (i = 0; i < NT; i++) {
@@ -458,13 +455,13 @@ int main(void) {
         } else {
             desenha_obstaculos(cam, fase);
             if (chefe) {
-                int f = cmorre ? (cmorre < 25 ? 6 : 7) : (t % (80 - fase * 15) < 8 ? 5 : t / 10 % 4);
+                int f = cmorre ? (cmorre < 25 ? 6 : 7) : (t % (80 - fase * 10) < 8 ? 5 : t / 10 % 4);
                 spr(TANK + f, cx - cam, CH + 2, -1, bate > 2);
             }
             for (i = 0; i < NI; i++) {
                 Obj *o = &ini[i];
                 if (!o->on) continue;
-                int d = o->x - px, f, fc = o->t % (100 - fase * 15);
+                int d = o->x - px, f, fc = o->t % (100 - fase * 10);
                 if (o->morre) f = o->morre < 14 ? 6 : 7;
                 else if (!o->parado && (d > 170 || d < -170)) f = t / 7 % 4;
                 else f = o->baixo ? 5 : (fc >= 26 && fc < 40) ? 4 : 0;
@@ -505,7 +502,7 @@ int main(void) {
             numero(W - 66, 8, pontos);
             if (!chefe) { ret(170, 10, 140, 4, RGB(20, 10, 10)); ret(170, 10, cam * 140 / FIMFASE, 4, RGB(255, 210, 60)); }
             if (chefe) { ret(138, 8, 204, 12, RGB(20, 10, 10)); ret(140, 10, 200 * cvida / cmax, 8, RGB(240, 60, 40)); }
-            if (estado == JOGO && aviso) centro(chefe ? CHEFE : FASE1 + fase, 100);
+            if (estado == JOGO && aviso) centro(chefe ? CHEFE : fase == 3 ? FASE4 : FASE1 + fase, 100);
             if (estado == PERDEU || estado == VENCEU) {
                 centro(estado == PERDEU ? FIM : VIT, 110);
                 centro(APERTE, 160);
