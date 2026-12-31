@@ -1,4 +1,4 @@
-/* Operacao Selva: 7 fases, tanque, barco e chefes. Precisa do arquivo arte7.bin. */
+/* Operacao Selva: 7 fases, tanque, barco e chefes. Precisa do arquivo arte9.bin. */
 #include <pspkernel.h>
 #include <pspdisplay.h>
 #include <pspge.h>
@@ -34,7 +34,7 @@ static void ret(int x, int y, int l, int a, unsigned int c) {
     for (; y < y2; y++)
         for (i = x; i < x2; i++) buf[y * 512 + i] = c;
 }
-__asm__(".section .rodata\n.balign 4\n.global arte\narte:\n.incbin \"arte7.bin\"\n.previous\n");
+__asm__(".section .rodata\n.balign 4\n.global arte\narte:\n.incbin \"arte9.bin\"\n.previous\n");
 extern const unsigned char arte[];
 enum { HERO = 0, SOLD = 8, TANK = 16, GRAN = 24, BG = 25, TITULO = 27, APERTE, FASE1, FIM = 32, VIT, CHEFE, AGACHA = 35, PLAT, BLOCO, MIRA, TXT = 46 };
 enum { T_JOGAR = TXT, T_CONTR, T_FACIL, T_NORMAL, T_DIFIC, T_CONT, T_REIN, T_SAIR, T_PAUSA, T_PULAR, T_ATIRAR, T_GRAN, T_VOLTAR, T_APERTE, T_BOTAO };
@@ -46,33 +46,30 @@ enum { TQ = 169, BT = 177, BI = 185, BB = 193, BGRIO = 201, T_RIO = 202, FASE7 =
 enum { BG2 = 79, PLAT2 = 82, FASE4 = 85 };
 enum { BIA = 86, T_BIA = 110, SOMBRA = 111, T_SOMBRA = 135, T_BRUTO = 136, T_FASE, T_SELVA, MISSAO = 142, FAQ = 143, GRN = 151 };
 
-/* efeitos sonoros sintetizados (sem arquivos) */
-enum { S_TIRO, S_BOOM, S_FACA, S_DANO, S_PULO, S_MENU };
-static volatile int som_t[6] = { -1, -1, -1, -1, -1, -1 };
+/* sons (22050 Hz) guardados no pacote de arte, a partir do item 207 */
+#define SONS 207
+#define NS 13
+enum { S_TIRO, S_BOOM, S_FACA, S_DANO, S_PULO, S_MENU, S_MORTE, S_CANHAO, S_MOTOR, S_SELVA, S_AGUA, S_VENTO, S_ALARME };
+static volatile int som_t[NS] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
+static volatile int motor_on, ambiente = -1;
 static void toca(int s) { som_t[s] = 0; }
 static int threadSom(SceSize n_, void *p_) {
     static short a[1024 * 2];
-    static const int dur[6] = { 2600, 22000, 4000, 9000, 4500, 2000 };
-    unsigned int r = 1;
     int ch = sceAudioChReserve(PSP_AUDIO_NEXT_CHANNEL, 1024, PSP_AUDIO_FORMAT_STEREO), i, s;
+    unsigned int laco = 0;
     if (ch < 0) return 0;
     while (rodando) {
-        for (i = 0; i < 1024; i++) {
+        for (i = 0; i < 1024; i++, laco++) {
             int v = 0;
-            r = r * 1103515245u + 12345u;
-            int ruido = (int)((r >> 16) & 0x3FFF) - 0x2000;
-            for (s = 0; s < 6; s++) {
-                int t = som_t[s], amp, q = 0;
-                if (t < 0) continue;
-                amp = 256 - t * 256 / dur[s];
-                if (s == S_TIRO) q = ruido / 3;
-                else if (s == S_BOOM) q = (t / 90 & 1 ? 3500 : -3500) + ruido / 2;
-                else if (s == S_FACA) q = ruido / 4 * (t / 600 % 2);
-                else if (s == S_DANO) q = (t / (60 + t / 90) & 1) ? 4000 : -4000;
-                else if (s == S_PULO) q = (t / (70 - t / 120) & 1) ? 1800 : -1800;
-                else q = (t / 30 & 1) ? 2200 : -2200;
-                v += q * amp >> 8;
-                som_t[s] = t + 1 < dur[s] ? t + 1 : -1;
+            for (s = 0; s < NS; s++) {
+                const int *e = (const int *)(arte + 4 + (SONS + s) * 16);
+                const short *d = (const short *)(arte + e[3]);
+                int n = e[1] * 2, t = som_t[s]; /* n em amostras de 22050 */
+                if ((s == S_MOTOR && motor_on) || s == ambiente) v += d[(laco / 2) % n];
+                else if (t >= 0) {
+                    v += d[t / 2];
+                    som_t[s] = t + 1 < n * 2 ? t + 1 : -1;
+                }
             }
             if (v > 32000) v = 32000;
             if (v < -32000) v = -32000;
@@ -157,22 +154,48 @@ static int piso(int px, int pes, int fase) {
     int i, x, y, l, r = CH;
     for (i = 0; i < NOBS; i++) {
         obstaculo(i, fase, &x, &y, &l);
-        if (px > x - 6 && px < x + l + 6 && y >= pes && y < r) r = y;
+        if (px > x - 9 && px < x + l + 9 && y >= pes && y < r) r = y;
     }
     return r;
 }
-static int parede(int px, int pes, int fase) {
+static int dentro(int px, int pes, int fase) {
     int i, x, y, l;
     for (i = 0; i < NOBS; i++)
-        if (obstaculo(i, fase, &x, &y, &l) && px > x - 10 && px < x + l + 10 && pes > y) return 1;
+        if (obstaculo(i, fase, &x, &y, &l) && px > x - 9 && px < x + l + 9 && pes > y) return 1;
     return 0;
 }
-/* redesenha a agua por cima dos cascos */
-static void agua(int cam) {
+static int parede(int de, int px, int pes, int fase) { return dentro(px, pes, fase) && !dentro(de, pes, fase); }
+/* missao do rio, mundo em trechos de 480: selva, selva, cais e depois o rio */
+#define CAIS 960              /* onde comeca a imagem do cais */
+#define PONTA (CAIS + 292)    /* ate onde da para andar no cais */
+#define BARCO_X (CAIS + 350)  /* barco parado */
+#define CAIS2 2880            /* cais de chegada (imagem espelhada) */
+#define SAIA 206
+static void mundo_rio(int cam, int y0, int so_agua) {
     int x, y;
-    for (y = CH + 9; y < H; y++)
-        for (x = 0; x < W; x++) buf[y * 512 + x] = fundo[y][(cam + x) % LF];
+    for (y = y0; y < H; y++)
+        for (x = 0; x < W; ) {
+            int wx = cam + x, s = wx / W, u = wx % W, n = W - u;
+            const unsigned int *o;
+            if (n > W - x) n = W - x;
+            static unsigned int esp[W];
+            if (s < 3 || s >= 6) {
+                int q = (s == 6 || s == 2) ? 205 : BG; /* selva alternada espelhada, sem emenda */
+                const int *e = (const int *)(arte + 4 + q * 16);
+                o = (const unsigned int *)(arte + e[3]) + y * W + u;
+                if (s == 6 || s == 1 || (s > 6 && !(s & 1))) { int k; for (k = 0; k < n; k++) esp[k] = o[W - 1 - u - u - k]; o = esp; }
+            } else o = fundo[y] + ((s - 3) % 4) * W + u;
+            if (!so_agua) memcpy(&buf[y * 512 + x], o, n * 4);
+            else { /* so as colunas de agua */
+                int k;
+                for (k = 0; k < n; k++)
+                    if (wx + k >= CAIS + 300 && wx + k < CAIS2 + 180) buf[y * 512 + x + k] = o[k];
+            }
+            x += n;
+        }
 }
+/* redesenha a agua por cima dos cascos */
+static void agua(int cam) { mundo_rio(cam, CH + 9, 1); }
 static void desenha_obstaculos(int cam, int fase) {
     const int *ep = (const int *)(arte + 4 + (fase >= 4 ? PLAT5 + fase - 4 : fase ? PLAT2 + fase - 1 : PLAT) * 16);
     const unsigned int *tex = (const unsigned int *)(arte + ep[3]);
@@ -317,13 +340,13 @@ int main(void) {
     sceCtrlSetSamplingCycle(0);
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
 
-    int estado = MENU, fase = 0, px = 80, py = CH, vy = 0, vx = 0, lado = 1, cam = 0, t = 0, q = 0;
+    int estado = MENU, fase = 0, px = 80, py = CH, vy = 0, lado = 1, cam = 0, t = 0, q = 0;
     int vidas = 5, inv = 0, espera = 0, pontos = 0, granadas = 10, cima = 0, lanca = 0, anda = 0;
     int mortos = 0, aviso = 0, chefe = 0, cx = 0, cvida = 0, cmax = 1, cmorre = 0, bate = 0, i, j;
     unsigned int antes = 0;
     int agacha = 0, baixo = 0, mira = 0, noar = 0, prox = 0, fogo = 0;
     int sel = 0, volta = MENU, espera_botao = 0, treme = 0, faca = 0, escolha = 0, prox_tipo = 0, prox_spawn = 150;
-    int veic = 0, vhp = 8, tqx = 430;
+    int veic = 0, vhp = 8, tqx = 430, comb = 1800, bomba = 0;
     unsigned int mapa[3] = { PSP_CTRL_CROSS, PSP_CTRL_SQUARE, PSP_CTRL_CIRCLE };
     carrega(0);
 
@@ -378,30 +401,33 @@ int main(void) {
             int chao_h = veic == 2 ? CH + 14 : veic == 1 ? CH : piso(px, py, fase);
             noar = py < chao_h;
             agacha = baixo && !noar && !veic;
-            /* analógico com zona morta para evitar movimentos involuntários */
-            int dz = 60;
-            int dx = 0;
-            if ((b & PSP_CTRL_LEFT) || c.Lx < dz) { dx = -1; lado = -1; }
-            if ((b & PSP_CTRL_RIGHT) || c.Lx > 255 - dz) { dx = 1; lado = 1; }
-            /* aceleração / desaceleração suave */
-            int alvoVX = dx ? dx * (agacha ? 1 : 2) : 0;
-            if (noar) alvoVX = dx ? dx * 1 : 0; /* correção limitada no ar */
-            if (alvoVX > vx) vx++;
-            else if (alvoVX < vx) vx--;
-            /* atrito ao soltar o direcional */
-            if (dx == 0) {
-                if (vx > 0) vx--;
-                else if (vx < 0) vx++;
+            {
+                int dx = 0;
+                if ((b & PSP_CTRL_LEFT) || c.Lx < 60) { dx = -1; lado = -1; }
+                if ((b & PSP_CTRL_RIGHT) || c.Lx > 195) { dx = 1; lado = 1; }
+                if (dx) {
+                    int nx = px + dx * (agacha ? 1 : 2);
+                    anda = 1;
+                    if (veic || !parede(px, nx, py, fase)) px = nx;
+                }
             }
-            if (vx != 0) {
-                int nx = px + vx;
-                anda = 1;
-                if (veic || !parede(nx, py, fase)) px = nx;
+            if (fase == 6 && !veic && cam <= CAIS) {
+                if (px > PONTA) px = PONTA;
+                if ((novo & PSP_CTRL_UP) && !noar && px > PONTA - 40) { /* embarca */
+                    veic = 2; vhp = 10; px = BARCO_X; py = CH + 14; vy = 0; cam = CAIS; inv = 45;
+                    memset(ini, 0, sizeof ini); memset(bala, 0, sizeof bala);
+                    prox_spawn = cam + 150; toca(S_MENU);
+                }
             }
-            if (veic == 1 && baixo && (novo & mapa[0])) { veic = 0; tqx = px; vy = -10; inv = 30; } /* sai do tanque */
+            if (fase == 6 && veic == 2 && px >= CAIS2 + 130) { /* acabou o combustivel: desce no cais */
+                veic = 0; px = CAIS2 + 210; py = CH; vy = -9; inv = 60; toca(S_PULO);
+                memset(ini, 0, sizeof ini); memset(bala, 0, sizeof bala); prox_spawn = cam + 250;
+            }
+            if (fase == 6 && !veic && cam > CAIS + W && px < CAIS2 + 200) px = CAIS2 + 200;
+            if (veic == 1 && (baixo || bomba) && (novo & mapa[0])) { veic = 0; tqx = px; vy = -10; inv = 30; } /* sai do tanque */
             else if ((novo & mapa[0]) && !noar) {
                 if (agacha && py < CH) { py += 4; vy = 1; } else { vy = veic ? -10 : -13; toca(S_PULO); }
-            } else if (!veic && tqx >= 0 && cima && !noar && py >= CH - 2 && px > tqx - 45 && px < tqx + 45) {
+            } else if (!veic && !bomba && tqx >= 0 && cima && !noar && py >= CH - 2 && px > tqx - 45 && px < tqx + 45) {
                 veic = 1; px = tqx; toca(S_MENU); /* entra no tanque */
             }
             {
@@ -410,10 +436,11 @@ int main(void) {
                 py += vy;
                 if (py >= chao) { py = chao; vy = 0; }
             }
-            if (fase == 6 && !chefe && cam < FIMFASE) { cam++; px++; } /* o rio empurra */
+            if (fase == 6 && veic == 2 && !chefe && cam < FIMFASE) { cam++; px++; } /* o rio empurra */
             if (px < cam + 20) px = cam + 20;
             if (px > cam + W - 20) px = cam + W - 20;
             if (!chefe && px - cam > 190) cam = px - 190;
+            if (fase == 6 && !veic && cam > CAIS && cam < CAIS2 - W) cam = CAIS;
             if (espera) espera--;
             if (lanca) lanca--;
             if (inv) inv--;
@@ -433,7 +460,6 @@ int main(void) {
                     for (i = 0; i < NI; i++) {
                         int d = (ini[i].x - px) * lado;
                         if (ini[i].on && !ini[i].morre && d > -8 && d < 54 && ini[i].y - py < 30 && py - ini[i].y < 30) {
-                            ini[i].x -= lado * 6; /* knockback curto */
                             ini[i].morre = 1; mortos++; pontos += 200;
                             explode(ini[i].x, ini[i].y - 36, 0);
                         }
@@ -441,13 +467,13 @@ int main(void) {
                     if (chefe && !cmorre && (cx - px) * lado > 0 && (cx - px) * lado < 100) { cvida -= 3; bate = 6; }
                 }
             }
-            if (veic && (b & mapa[1]) && !espera) {
+            if (veic && (b & mapa[1]) && !espera && !bomba) {
                 Obj *o = livre(tiro, NT);
                 if (o) {
                     int alto = cima;
                     o->on = 1; o->tipo = veic == 1; fogo = 10; mira = alto;
                     espera = veic == 1 ? 24 : 5;
-                    toca(veic == 1 ? S_BOOM : S_TIRO);
+                    toca(veic == 1 ? S_CANHAO : S_TIRO);
                     o->x = px + (veic == 1 ? (alto ? 36 : 52) : 46) * lado;
                     o->y = py - (veic == 1 ? (alto ? 76 : 53) : 65);
                     o->vx = (alto ? 8 : 11) * lado; o->vy = alto ? -8 : 0;
@@ -488,17 +514,17 @@ int main(void) {
             }
             int vivos = 0;
             for (i = 0; i < NI; i++) if (ini[i].on && !ini[i].morre) vivos++;
-            if (!chefe && cam >= prox_spawn && vivos < D_VIVOS[dif]) {
+            if (!chefe && cam >= prox_spawn && vivos < D_VIVOS[dif] && !(fase == 6 && !veic && cam > CAIS - 300 && cam <= CAIS) && !(veic == 2 && cam > CAIS2 - 500)) {
                 prox_spawn = cam + D_PASSO[dif] - fase * 10;
                 Obj *o = livre(ini, NI);
                 if (o) { memset(o, 0, sizeof *o); o->on = 1; o->x = cam + W + 30; o->y = CH; o->vx = -1; prox_tipo++; o->tipo = prox_tipo % D_ESPECIAL[dif] ? 0 : (fase && prox_tipo / D_ESPECIAL[dif] % 2) ? 1 : 2;
-                    if (fase == 6) { o->tipo = 3; o->baixo = 3; o->y = CH + 14; o->x = cam + W + 80; prox_spawn += 90; } }
+                    if (fase == 6 && veic == 2) { o->tipo = 3; o->baixo = 3; o->y = CH + 14; o->x = cam + W + 80; prox_spawn += 90; } }
             }
             for (i = 0; i < NI; i++) {
                 Obj *o = &ini[i];
                 if (!o->on) continue;
                 if (o->x < cam - 90) { o->on = 0; continue; }
-                if (o->morre) { if (++o->morre > 45) o->on = 0; continue; }
+                if (o->morre) { if (o->morre == 2) toca(S_MORTE); if (++o->morre > 45) o->on = 0; continue; }
                 int d = px - o->x, chao = piso(o->x, o->y, fase), passo = 0;
                 o->vx = d > 0 ? 1 : -1;
                 if (o->tipo == 3) { /* barco inimigo, sempre de frente */
@@ -511,17 +537,17 @@ int main(void) {
                     if (!inv && o->x - px < 90 && o->x - px > -90 && py > CH - 30) DANO;
                     continue;
                 }
-                if (veic == 1 && o->tipo == 2 && d < 55 && d > -55 && py > o->y - 40) { o->x -= d > 0 ? 6 : -6; o->morre = 1; mortos++; pontos += 100; continue; }
+                if (veic == 1 && o->tipo == 2 && d < 55 && d > -55 && py > o->y - 40) { o->morre = 1; mortos++; pontos += 100; continue; }
                 if (o->tipo == 2) { /* faqueiro */
                     int nx = o->x + o->vx * (dif == 2 ? 2 : (t & 1) + 1); /* 1,5 */
                     passo = 1;
-                    if (!parede(nx, o->y, fase)) o->x = nx;
+                    if (!parede(o->x, nx, o->y, fase)) o->x = nx;
                     else if (o->y >= chao) o->vy = -12;
                     if (!inv && d > -18 && d < 18 && py > o->y - 40 && py - 40 < o->y) { DANO; }
                 } else if (!o->parado && (d > 170 || d < -170)) {
                     int nx = o->x + o->vx * (dif == 0 ? (t & 1) : 1);
                     passo = 1; o->t = 0;
-                    if (!parede(nx, o->y, fase)) o->x = nx;
+                    if (!parede(o->x, nx, o->y, fase)) o->x = nx;
                     else if (o->y >= chao) o->vy = -12; /* pula o obstaculo */
                 }
                 o->vy++; if (o->vy > 12) o->vy = 12;
@@ -550,7 +576,7 @@ int main(void) {
                 }
                 if (cx < cam + W && (t % (D_CHEFE[dif] - (fase > 3 ? 3 : fase) * 5) == 0 || (((fase & 1) || fase >= 4) && (t % (D_CHEFE[dif] - (fase > 3 ? 3 : fase) * 5) == 8 || t % (D_CHEFE[dif] - (fase > 3 ? 3 : fase) * 5) == 16)))) {
                     Obj *s = livre(bala, NT);
-                    if (s) { s->on = 1; s->x = cx - 62; s->y = fase == 6 ? CH - 22 : CH - 48; s->vx = -D_BALA[dif]; s->vy = 0; s->t = 1; }
+                    if (s) { s->on = 1; s->x = cx - 62; s->y = CH - 48; s->vx = -D_BALA[dif]; s->vy = 0; s->t = 1; }
                 }
                 if (!inv && px > cx - 55 && py > CH - 70) { DANO; px = cx - 100; }
             } else if (chefe && ++cmorre > 220) {
@@ -570,7 +596,6 @@ int main(void) {
                         if (e->on && !e->morre && o->x > e->x - meia && o->x < e->x + meia && o->y > e->y - alt && o->y < e->y) {
                             o->on = 0; estoura = o->tipo;
                             if (e->tipo == 3 && !o->tipo && --e->baixo > 0) { explode(o->x, o->y, 1); continue; }
-                            e->x -= o->vx > 0 ? 6 : o->vx < 0 ? -6 : 0; /* knockback curto */
                             e->morre = 1; mortos++; pontos += e->tipo == 3 ? 300 : 100;
                         }
                     }
@@ -581,7 +606,7 @@ int main(void) {
                     if (estoura) { /* bala de canhao */
                         explode(o->x, o->y, 3); treme = 8;
                         for (j = 0; j < NI; j++)
-                            if (ini[j].on && !ini[j].morre && ini[j].x > o->x - 50 && ini[j].x < o->x + 50 && ini[j].y > o->y && ini[j].y < o->y + 90) { ini[j].x += ini[j].x > o->x ? 6 : -6; ini[j].morre = 1; mortos++; pontos += 100; }
+                            if (ini[j].on && !ini[j].morre && ini[j].x > o->x - 50 && ini[j].x < o->x + 50 && ini[j].y > o->y && ini[j].y < o->y + 90) { ini[j].morre = 1; mortos++; pontos += 100; }
                     }
                 }
                 o = &bala[i];
@@ -592,7 +617,8 @@ int main(void) {
                         o->vy += t & 1; /* granada inimiga */
                         if (o->y >= CH - 4) {
                             o->on = 0; explode(o->x, CH - 14, 3); treme = 8;
-                            if (!inv && px > o->x - 36 && px < o->x + 36 && py > CH - 50) { DANO; }
+                            if (veic && px > o->x - 60 && px < o->x + 60) vhp--;
+                            if (!inv && px > o->x - (veic ? 60 : 36) && px < o->x + (veic ? 60 : 36) && py > CH - 50) { DANO; }
                         }
                     }
                     if (o->x < cam - 10 || o->x > cam + W + 40 || o->y > CH) { o->on = 0; }
@@ -612,32 +638,41 @@ int main(void) {
                     explode(gran.x, gran.y - 14, 3); treme = 14;
                     for (j = 0; j < NI; j++)
                         if (ini[j].on && !ini[j].morre && ini[j].x > gran.x - 65 && ini[j].x < gran.x + 65 && ini[j].y > gran.y - 70 && ini[j].y < gran.y + 90) {
-                            ini[j].x += ini[j].x > gran.x ? 6 : -6; /* knockback curto */
                             ini[j].morre = 1; mortos++; pontos += 100;
                         }
                     if (chefe && !cmorre && gran.x > cx - 80 && gran.x < cx + 80) { cvida -= 8; bate = 6; }
                 }
             }
             if (chefe && !cmorre && cvida <= 0) { cvida = 0; cmorre = 1; pontos += 2000; }
-            if (veic && vhp <= 0) { /* veiculo destruido */
-                explode(px, py - 30, 3); treme = 16;
-                if (veic == 1) { veic = 0; tqx = -1; vy = -12; inv = 120; }
-                else { vidas--; vhp = 10; inv = 150; }
+            if (veic == 1 && !bomba) {
+                if (comb > 0) comb--;
+                else { veic = 0; tqx = -1; vy = -10; inv = 60; } /* sem combustivel */
             }
+            if (veic == 1 && vhp <= 0 && !bomba) bomba = 180; /* vai explodir: saia! */
+            if (bomba) {
+                if (bomba % 30 == 0) toca(S_ALARME);
+                if (--bomba == 0) {
+                    int ex = veic == 1 ? px : tqx;
+                    explode(ex, CH - 30, 3); explode(ex + 30, CH - 50, 3); treme = 20;
+                    if (veic == 1) { veic = 0; vidas--; inv = 120; vy = -12; toca(S_DANO); }
+                    tqx = -1;
+                }
+            }
+            if (veic == 2 && vhp <= 0) { explode(px, py - 30, 3); treme = 16; vidas--; vhp = 10; inv = 150; }
             if (vidas <= 0) estado = PERDEU;
         }
         if (nova >= 0) {
             fase = nova; carrega(fase);
             memset(tiro, 0, sizeof tiro); memset(bala, 0, sizeof bala); memset(ini, 0, sizeof ini);
             memset(boom, 0, sizeof boom);
-            gran.on = 0; px = 80; py = CH; vy = 0; vx = 0; cam = 0; prox = 0; prox_spawn = 150; lado = 1; granadas = 10; mortos = 0; chefe = 0; inv = 90; aviso = 90;
-            veic = fase == 6 ? 2 : 0; vhp = fase == 6 ? 10 : 8; tqx = fase == 6 ? -1 : 430;
-            if (veic == 2) { py = CH + 14; px = 90; }
+            gran.on = 0; px = 80; py = CH; vy = 0; cam = 0; prox = 0; prox_spawn = 150; lado = 1; granadas = 10; mortos = 0; chefe = 0; inv = 90; aviso = 90;
+            veic = 0; vhp = 8; comb = 1800; bomba = 0; tqx = fase == 6 ? -1 : 430;
         }
 
         int tx = 0;
         if (treme && estado != PAUSA) { tx = (treme-- & 2) ? 5 : -5; cam += tx; if (cam < 0) { cam -= tx; tx = 0; } }
-        cenario(cam);
+        if (fase == 6) mundo_rio((estado == MENU || (estado == CONTROLES && volta == MENU)) ? 1440 : cam, 0, 0);
+        else cenario(cam);
         if (estado == MENU || (estado == CONTROLES && volta == MENU)) {
             centro(TITULO, 46);
             spr(HERO + t / 10 % 4, 150, CH, 1, 0);
@@ -646,7 +681,7 @@ int main(void) {
             desenha_obstaculos(cam, fase);
             if (chefe) {
                 int f = cmorre ? (cmorre < 25 ? 6 : 7) : (t % (D_CHEFE[dif] - (fase > 3 ? 3 : fase) * 5) < 8 ? 5 : t / 10 % 4);
-                if (fase == 6) spr(BB + (cmorre ? (cmorre < 25 ? 6 : 7) : f == 5 ? 4 : t / 10 % 4), cx - cam, CH + 22, -1, bate > 2);
+                if (0) spr(BB + (cmorre ? (cmorre < 25 ? 6 : 7) : f == 5 ? 4 : t / 10 % 4), cx - cam, CH + 22, -1, bate > 2);
                 else spr(TANK + f, cx - cam, CH + 2, -1, bate > 2);
             }
             for (i = 0; i < NI; i++) {
@@ -668,17 +703,18 @@ int main(void) {
                 else spr(base + f, o->x - cam, o->y, o->vx, 0);
             }
             if (tqx >= 0 && veic != 1) { /* tanque parado esperando */
-                spr(TQ + (vhp <= 3 ? 6 : 0), tqx - cam, CH + 1, 1, 0);
+                spr(TQ + (vhp <= 3 ? 6 : 0), tqx - cam, CH + 1, 1, bomba && t / 6 % 2);
                 if (t % 40 < 28) for (i = 0; i < 8; i++) ret(tqx - cam - i, CH - 98 + i, i * 2 + 1, 1, RGB(255, 230, 60));
             }
-            if (veic == 1 && !(inv & 4)) {
-                spr(MIRA + 4, px - cam - 8 * lado, py - 40, lado, 0);
-                spr(TQ + (fogo ? (mira ? 5 : 4) : vhp <= 3 ? 6 : anda ? t / 8 % 4 : 0), px - cam, py + 1, lado, 0);
+            if (fase == 6 && !veic && cam <= CAIS) {
+                spr(BT, BARCO_X - cam, CH + 20, 1, 0);
+                if (t % 40 < 28) for (i = 0; i < 8; i++) ret(PONTA - cam - i, CH - 96 + i, i * 2 + 1, 1, RGB(255, 230, 60));
             }
-            if (veic == 2 && !(inv & 4)) {
+            if (veic == 1 && !(inv & 4))
+                spr(TQ + (fogo ? (mira ? 5 : 4) : vhp <= 3 ? 6 : anda ? t / 8 % 4 : 0), px - cam, py + 1, lado, bomba && t / 6 % 2);
+            if (veic == 2 && !(inv & 4))
                 spr(BT + (fogo ? (mira ? 5 : 4) : vhp <= 3 ? 6 : t / 8 % 4), px - cam, py + 6, lado, 0);
-                spr(MIRA + 4, px - cam + 8 * lado, py - 30, lado, 0);
-            }
+            if (fase == 6 && !veic && cam > CAIS + W) spr(BT, CAIS2 + 110 - cam, CH + 20, 1, 0);
             if (fase == 6) agua(cam);
             if (!veic && !(inv & 4)) {
                 int f;
@@ -710,7 +746,14 @@ int main(void) {
                 if (estado != PAUSA && ++boom[i].t > 30) boom[i].on = 0;
             }
         if (estado != MENU) {
-            if (veic) { ret(8, 52, 84, 9, RGB(20, 10, 10)); ret(10, 54, 80 * (vhp > 0 ? vhp : 0) / (veic == 2 ? 10 : 8), 5, RGB(80, 220, 200)); }
+            if (veic) { /* azul: blindagem; amarelo: combustivel */
+                int f = veic == 1 ? comb * 80 / 1800 : (CAIS2 + 130 - px) * 80 / (CAIS2 + 130 - BARCO_X);
+                if (f < 0) f = 0;
+                if (f > 80) f = 80;
+                ret(8, 52, 84, 9, RGB(20, 10, 10)); ret(10, 54, 80 * (vhp > 0 ? vhp : 0) / (veic == 2 ? 10 : 8), 5, RGB(80, 220, 200));
+                ret(8, 63, 84, 9, RGB(20, 10, 10)); ret(10, 65, f, 5, f < 20 && t % 30 < 15 ? RGB(255, 60, 40) : RGB(255, 200, 40));
+            }
+            if (bomba && veic == 1 && t % 30 < 20) centro(SAIA, 90);
             coracao(8, 7);
             contador(30, 8, vidas > 0 ? vidas : 0);
             icone_granada(4, 29);
@@ -747,6 +790,9 @@ int main(void) {
                 }
             }
         }
+
+        motor_on = estado == JOGO && veic;
+        ambiente = estado != JOGO ? -1 : fase == 6 ? (veic == 2 ? S_AGUA : S_SELVA) : fase == 0 ? S_SELVA : fase == 4 ? -1 : S_VENTO;
 
         sceDisplayWaitVblankStart();
         memcpy(vram + q * 512 * H, buf, sizeof buf);
