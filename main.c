@@ -433,6 +433,7 @@ int main(void) {
                     for (i = 0; i < NI; i++) {
                         int d = (ini[i].x - px) * lado;
                         if (ini[i].on && !ini[i].morre && d > -8 && d < 54 && ini[i].y - py < 30 && py - ini[i].y < 30) {
+                            ini[i].x -= lado * 6; /* knockback curto */
                             ini[i].morre = 1; mortos++; pontos += 200;
                             explode(ini[i].x, ini[i].y - 36, 0);
                         }
@@ -510,7 +511,7 @@ int main(void) {
                     if (!inv && o->x - px < 90 && o->x - px > -90 && py > CH - 30) DANO;
                     continue;
                 }
-                if (veic == 1 && o->tipo == 2 && d < 55 && d > -55 && py > o->y - 40) { o->morre = 1; mortos++; pontos += 100; continue; }
+                if (veic == 1 && o->tipo == 2 && d < 55 && d > -55 && py > o->y - 40) { o->x -= d > 0 ? 6 : -6; o->morre = 1; mortos++; pontos += 100; continue; }
                 if (o->tipo == 2) { /* faqueiro */
                     int nx = o->x + o->vx * (dif == 2 ? 2 : (t & 1) + 1); /* 1,5 */
                     passo = 1;
@@ -569,6 +570,7 @@ int main(void) {
                         if (e->on && !e->morre && o->x > e->x - meia && o->x < e->x + meia && o->y > e->y - alt && o->y < e->y) {
                             o->on = 0; estoura = o->tipo;
                             if (e->tipo == 3 && !o->tipo && --e->baixo > 0) { explode(o->x, o->y, 1); continue; }
+                            e->x -= o->vx > 0 ? 6 : o->vx < 0 ? -6 : 0; /* knockback curto */
                             e->morre = 1; mortos++; pontos += e->tipo == 3 ? 300 : 100;
                         }
                     }
@@ -579,7 +581,7 @@ int main(void) {
                     if (estoura) { /* bala de canhao */
                         explode(o->x, o->y, 3); treme = 8;
                         for (j = 0; j < NI; j++)
-                            if (ini[j].on && !ini[j].morre && ini[j].x > o->x - 50 && ini[j].x < o->x + 50 && ini[j].y > o->y && ini[j].y < o->y + 90) { ini[j].morre = 1; mortos++; pontos += 100; }
+                            if (ini[j].on && !ini[j].morre && ini[j].x > o->x - 50 && ini[j].x < o->x + 50 && ini[j].y > o->y && ini[j].y < o->y + 90) { ini[j].x += ini[j].x > o->x ? 6 : -6; ini[j].morre = 1; mortos++; pontos += 100; }
                     }
                 }
                 o = &bala[i];
@@ -610,6 +612,7 @@ int main(void) {
                     explode(gran.x, gran.y - 14, 3); treme = 14;
                     for (j = 0; j < NI; j++)
                         if (ini[j].on && !ini[j].morre && ini[j].x > gran.x - 65 && ini[j].x < gran.x + 65 && ini[j].y > gran.y - 70 && ini[j].y < gran.y + 90) {
+                            ini[j].x += ini[j].x > gran.x ? 6 : -6; /* knockback curto */
                             ini[j].morre = 1; mortos++; pontos += 100;
                         }
                     if (chefe && !cmorre && gran.x > cx - 80 && gran.x < cx + 80) { cvida -= 8; bate = 6; }
