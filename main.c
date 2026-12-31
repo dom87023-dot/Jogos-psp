@@ -1,4 +1,4 @@
-/* Operacao Selva: 3 fases e chefes. Precisa do arquivo arte2.bin. */
+/* Operacao Selva: 3 fases e chefes. Precisa do arquivo arte3.bin. */
 #include <pspkernel.h>
 #include <pspdisplay.h>
 #include <pspge.h>
@@ -34,13 +34,13 @@ static void ret(int x, int y, int l, int a, unsigned int c) {
     for (; y < y2; y++)
         for (i = x; i < x2; i++) buf[y * 512 + i] = c;
 }
-__asm__(".section .rodata\n.balign 4\n.global arte\narte:\n.incbin \"arte2.bin\"\n.previous\n");
+__asm__(".section .rodata\n.balign 4\n.global arte\narte:\n.incbin \"arte3.bin\"\n.previous\n");
 extern const unsigned char arte[];
 enum { HERO = 0, SOLD = 8, TANK = 16, GRAN = 24, BG = 25, TITULO = 27, APERTE, FASE1, FIM = 32, VIT, CHEFE, AGACHA = 35, PLAT, BLOCO, MIRA, TXT = 46 };
 enum { T_JOGAR = TXT, T_CONTR, T_FACIL, T_NORMAL, T_DIFIC, T_CONT, T_REIN, T_SAIR, T_PAUSA, T_PULAR, T_ATIRAR, T_GRAN, T_VOLTAR, T_APERTE, T_BOTAO };
 enum { FACA = 66, CIMA = 70, T_PERS = 74, T_AZUL };
 enum { BG2 = 79, PLAT2 = 82, FASE4 = 85 };
-enum { BIA = 86, T_BIA = 110, SOMBRA = 111, T_SOMBRA = 135, T_BRUTO = 136, T_FASE, T_SELVA, MISSAO = 142 };
+enum { BIA = 86, T_BIA = 110, SOMBRA = 111, T_SOMBRA = 135, T_BRUTO = 136, T_FASE, T_SELVA, MISSAO = 142, FAQ = 143, GRN = 151 };
 
 /* efeitos sonoros sintetizados (sem arquivos) */
 enum { S_TIRO, S_BOOM, S_FACA, S_DANO, S_PULO, S_MENU };
@@ -532,10 +532,15 @@ int main(void) {
                 if (o->morre) f = o->morre < 14 ? 6 : 7;
                 else if (!o->parado && (d > 170 || d < -170)) f = t / 7 % 4;
                 else f = o->baixo ? 5 : (fc >= 26 && fc < 40) ? 4 : 0;
-                if (o->tipo == 2 && !o->morre) f = t / 4 % 4;
-                spr(SOLD + f, o->x - cam, o->y, o->vx, 0);
-                if (o->tipo && !o->morre) /* marca: vermelho = faca, amarelo = granada */
-                    ret(o->x - cam - 4, o->y - 72, 8, 8, o->tipo == 2 ? RGB(240, 50, 40) : RGB(255, 210, 40));
+                int base = SOLD;
+                if (o->tipo == 2) { /* faqueiro */
+                    base = FAQ;
+                    if (!o->morre) f = (d < 34 && d > -34) ? 4 + t / 8 % 2 : t / 4 % 4;
+                } else if (o->tipo == 1) { /* granadeiro */
+                    base = GRN;
+                    if (!o->morre) f = (!o->parado && (d > 170 || d < -170)) ? t / 7 % 4 : (fc >= 18 && fc < 30) ? 4 : (fc >= 30 && fc < 44) ? 5 : 0;
+                }
+                spr(base + f, o->x - cam, o->y, o->vx, 0);
             }
             if (!(inv & 4)) {
                 int f;
