@@ -1,4 +1,4 @@
-/* Operacao Selva: 3 fases e chefes. Precisa do arquivo arte4.bin. */
+/* Operacao Selva: 6 fases e chefes. Precisa do arquivo arte5.bin. */
 #include <pspkernel.h>
 #include <pspdisplay.h>
 #include <pspge.h>
@@ -34,11 +34,12 @@ static void ret(int x, int y, int l, int a, unsigned int c) {
     for (; y < y2; y++)
         for (i = x; i < x2; i++) buf[y * 512 + i] = c;
 }
-__asm__(".section .rodata\n.balign 4\n.global arte\narte:\n.incbin \"arte4.bin\"\n.previous\n");
+__asm__(".section .rodata\n.balign 4\n.global arte\narte:\n.incbin \"arte5.bin\"\n.previous\n");
 extern const unsigned char arte[];
 enum { HERO = 0, SOLD = 8, TANK = 16, GRAN = 24, BG = 25, TITULO = 27, APERTE, FASE1, FIM = 32, VIT, CHEFE, AGACHA = 35, PLAT, BLOCO, MIRA, TXT = 46 };
 enum { T_JOGAR = TXT, T_CONTR, T_FACIL, T_NORMAL, T_DIFIC, T_CONT, T_REIN, T_SAIR, T_PAUSA, T_PULAR, T_ATIRAR, T_GRAN, T_VOLTAR, T_APERTE, T_BOTAO };
 enum { FACA = 66, CIMA = 70, T_PERS = 74, T_AZUL };
+enum { BG5 = 159, PLAT5 = 163, T_CAVERNA = 165, FASE5 = 167 };
 enum { BG2 = 79, PLAT2 = 82, FASE4 = 85 };
 enum { BIA = 86, T_BIA = 110, SOMBRA = 111, T_SOMBRA = 135, T_BRUTO = 136, T_FASE, T_SELVA, MISSAO = 142, FAQ = 143, GRN = 151 };
 
@@ -117,7 +118,7 @@ static unsigned int fundo[H][LF];
 static void carrega(int fase) {
     int x, y, k;
     for (k = 0; k < 4; k++) {
-        int n = fase ? BG2 + fase - 1 : BG + (k / 2);
+        int n = fase >= 4 ? BG5 + (fase - 4) * 2 + k / 2 : fase ? BG2 + fase - 1 : BG + (k / 2);
         const int *e = (const int *)(arte + 4 + n * 16);
         const unsigned int *p = (const unsigned int *)(arte + e[3]);
         for (y = 0; y < H; y++)
@@ -163,7 +164,7 @@ static int parede(int px, int pes, int fase) {
     return 0;
 }
 static void desenha_obstaculos(int cam, int fase) {
-    const int *ep = (const int *)(arte + 4 + (fase ? PLAT2 + fase - 1 : PLAT) * 16);
+    const int *ep = (const int *)(arte + 4 + (fase >= 4 ? PLAT5 + fase - 4 : fase ? PLAT2 + fase - 1 : PLAT) * 16);
     const unsigned int *tex = (const unsigned int *)(arte + ep[3]);
     int i, x, y, l, u, v;
     for (i = 0; i < NOBS; i++) {
@@ -326,7 +327,7 @@ int main(void) {
             int itens = estado == MENU ? 5 : 4;
             if (novo & (PSP_CTRL_UP | PSP_CTRL_DOWN | PSP_CTRL_CROSS)) toca(S_MENU);
             if (estado == MENU && sel == 2 && (novo & (PSP_CTRL_LEFT | PSP_CTRL_RIGHT | PSP_CTRL_CROSS))) {
-                escolha = (escolha + ((novo & PSP_CTRL_LEFT) ? 3 : 1)) % 4; fase = escolha; carrega(fase);
+                escolha = (escolha + ((novo & PSP_CTRL_LEFT) ? 5 : 1)) % 6; fase = escolha; carrega(fase);
             }
             if (estado == MENU && sel == 1 && (novo & (PSP_CTRL_LEFT | PSP_CTRL_RIGHT))) pele = (novo & PSP_CTRL_LEFT) ? (pele == 0 ? 5 : pele == 5 ? 4 : 0) : (pele == 0 ? 4 : pele == 4 ? 5 : 0);
             int ok = (novo & (PSP_CTRL_CROSS | PSP_CTRL_START)) != 0;
@@ -475,7 +476,7 @@ int main(void) {
                 o->y += o->vy;
                 if (o->y >= chao) { o->y = chao; o->vy = 0; }
                 if (!passo && d < 300 && d > -300) {
-                    int ciclo = D_CICLO[dif] - fase * 8;
+                    int ciclo = D_CICLO[dif] - (fase > 3 ? 3 : fase) * 8;
                     if (++o->t % ciclo == 1) o->baixo = (o->t / ciclo + i) & 1;
                     if (o->t % ciclo == 30) {
                         Obj *sh = livre(bala, NT);
@@ -495,13 +496,13 @@ int main(void) {
                     Obj *s = livre(bala, NT);
                     if (s) { s->on = 1; s->x = cx - 20; s->y = CH - 100; s->vx = (px - cx + 20) / 40; s->vy = -11; s->t = 2; }
                 }
-                if (cx < cam + W && (t % (D_CHEFE[dif] - fase * 5) == 0 || ((fase == 1 || fase == 3) && (t % (D_CHEFE[dif] - fase * 5) == 8 || t % (D_CHEFE[dif] - fase * 5) == 16)))) {
+                if (cx < cam + W && (t % (D_CHEFE[dif] - (fase > 3 ? 3 : fase) * 5) == 0 || (((fase & 1) || fase >= 4) && (t % (D_CHEFE[dif] - (fase > 3 ? 3 : fase) * 5) == 8 || t % (D_CHEFE[dif] - (fase > 3 ? 3 : fase) * 5) == 16)))) {
                     Obj *s = livre(bala, NT);
                     if (s) { s->on = 1; s->x = cx - 62; s->y = CH - 48; s->vx = -D_BALA[dif]; s->vy = 0; s->t = 1; }
                 }
                 if (!inv && px > cx - 55 && py > CH - 70) { vidas--; inv = 90; toca(S_DANO); px = cx - 100; }
             } else if (chefe && ++cmorre > 220) {
-                if (fase == 3) estado = VENCEU; else nova = fase + 1;
+                if (fase == 5) estado = VENCEU; else nova = fase + 1;
             }
             bate = chefe && !cmorre && bate > 0 ? bate - 1 : 0;
             for (i = 0; i < NT; i++) {
@@ -571,13 +572,13 @@ int main(void) {
         } else {
             desenha_obstaculos(cam, fase);
             if (chefe) {
-                int f = cmorre ? (cmorre < 25 ? 6 : 7) : (t % (D_CHEFE[dif] - fase * 5) < 8 ? 5 : t / 10 % 4);
+                int f = cmorre ? (cmorre < 25 ? 6 : 7) : (t % (D_CHEFE[dif] - (fase > 3 ? 3 : fase) * 5) < 8 ? 5 : t / 10 % 4);
                 spr(TANK + f, cx - cam, CH + 2, -1, bate > 2);
             }
             for (i = 0; i < NI; i++) {
                 Obj *o = &ini[i];
                 if (!o->on) continue;
-                int d = o->x - px, f, fc = o->t % (D_CICLO[dif] - fase * 8);
+                int d = o->x - px, f, fc = o->t % (D_CICLO[dif] - (fase > 3 ? 3 : fase) * 8);
                 if (o->morre) f = o->morre < 14 ? 6 : 7;
                 else if (!o->parado && (d > 170 || d < -170)) f = t / 10 % 4;
                 else f = o->baixo ? 5 : (fc >= 26 && fc < 40) ? 4 : 0;
@@ -629,7 +630,7 @@ int main(void) {
             if (!chefe) { ret(170, 10, 140, 4, RGB(20, 10, 10)); ret(170, 10, cam * 140 / FIMFASE, 4, RGB(255, 210, 60)); }
             if (chefe) { ret(138, 8, 204, 12, RGB(20, 10, 10)); ret(140, 10, 200 * cvida / cmax, 8, RGB(240, 60, 40)); }
             if (chefe && cmorre > 60 && estado == JOGO) centro(MISSAO, 110);
-            if (estado == JOGO && aviso) centro(chefe ? CHEFE : fase == 3 ? FASE4 : FASE1 + fase, 100);
+            if (estado == JOGO && aviso) centro(chefe ? CHEFE : fase >= 4 ? FASE5 + fase - 4 : fase == 3 ? FASE4 : FASE1 + fase, 100);
             if (estado == PERDEU || estado == VENCEU) {
                 centro(estado == PERDEU ? FIM : VIT, 110);
                 centro(APERTE, 160);
@@ -647,7 +648,7 @@ int main(void) {
                 int y = y0 + i * 26;
                 if (i == sel) ret(140, y, 200, 22, espera_botao ? RGB(200, 60, 40) : RGB(190, 120, 30));
                 if (estado == MENU && i == 1) { spr(T_PERS, 195, y + 20, 1, 0); spr(pele == 5 ? T_SOMBRA : pele == 4 ? T_BIA : T_BRUTO, 295, y + 20, 1, 0); }
-                else if (estado == MENU && i == 2) { spr(T_FASE, 195, y + 20, 1, 0); spr(T_SELVA + escolha, 290, y + 20, 1, 0); }
+                else if (estado == MENU && i == 2) { spr(T_FASE, 195, y + 20, 1, 0); spr(escolha >= 4 ? T_CAVERNA + escolha - 4 : T_SELVA + escolha, 290, y + 20, 1, 0); }
                 else if (estado == MENU) centro(i == 0 ? T_JOGAR : i == 3 ? T_CONTR : T_FACIL + dif, y + 20);
                 else if (estado == PAUSA) centro(i == 0 ? T_CONT : i == 1 ? T_CONTR : i == 2 ? T_REIN : T_SAIR, y + 20);
                 else if (i == 3) centro(T_VOLTAR, y + 20);
