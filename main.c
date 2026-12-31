@@ -317,7 +317,7 @@ int main(void) {
     sceCtrlSetSamplingCycle(0);
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
 
-    int estado = MENU, fase = 0, px = 80, py = CH, vy = 0, lado = 1, cam = 0, t = 0, q = 0;
+    int estado = MENU, fase = 0, px = 80, py = CH, vy = 0, vx = 0, lado = 1, cam = 0, t = 0, q = 0;
     int vidas = 5, inv = 0, espera = 0, pontos = 0, granadas = 10, cima = 0, lanca = 0, anda = 0;
     int mortos = 0, aviso = 0, chefe = 0, cx = 0, cvida = 0, cmax = 1, cmorre = 0, bate = 0, i, j;
     unsigned int antes = 0;
@@ -378,15 +378,25 @@ int main(void) {
             int chao_h = veic == 2 ? CH + 14 : veic == 1 ? CH : piso(px, py, fase);
             noar = py < chao_h;
             agacha = baixo && !noar && !veic;
-            {
-                int dx = 0;
-                if ((b & PSP_CTRL_LEFT) || c.Lx < 60) { dx = -1; lado = -1; }
-                if ((b & PSP_CTRL_RIGHT) || c.Lx > 195) { dx = 1; lado = 1; }
-                if (dx) {
-                    int nx = px + dx * (agacha ? 1 : 2);
-                    anda = 1;
-                    if (veic || !parede(nx, py, fase)) px = nx;
-                }
+            /* analógico com zona morta para evitar movimentos involuntários */
+            int dz = 60;
+            int dx = 0;
+            if ((b & PSP_CTRL_LEFT) || c.Lx < dz) { dx = -1; lado = -1; }
+            if ((b & PSP_CTRL_RIGHT) || c.Lx > 255 - dz) { dx = 1; lado = 1; }
+            /* aceleração / desaceleração suave */
+            int alvoVX = dx ? dx * (agacha ? 1 : 2) : 0;
+            if (noar) alvoVX = dx ? dx * 1 : 0; /* correção limitada no ar */
+            if (alvoVX > vx) vx++;
+            else if (alvoVX < vx) vx--;
+            /* atrito ao soltar o direcional */
+            if (dx == 0) {
+                if (vx > 0) vx--;
+                else if (vx < 0) vx++;
+            }
+            if (vx != 0) {
+                int nx = px + vx;
+                anda = 1;
+                if (veic || !parede(nx, py, fase)) px = nx;
             }
             if (veic == 1 && baixo && (novo & mapa[0])) { veic = 0; tqx = px; vy = -10; inv = 30; } /* sai do tanque */
             else if ((novo & mapa[0]) && !noar) {
@@ -617,7 +627,7 @@ int main(void) {
             fase = nova; carrega(fase);
             memset(tiro, 0, sizeof tiro); memset(bala, 0, sizeof bala); memset(ini, 0, sizeof ini);
             memset(boom, 0, sizeof boom);
-            gran.on = 0; px = 80; py = CH; vy = 0; cam = 0; prox = 0; prox_spawn = 150; lado = 1; granadas = 10; mortos = 0; chefe = 0; inv = 90; aviso = 90;
+            gran.on = 0; px = 80; py = CH; vy = 0; vx = 0; cam = 0; prox = 0; prox_spawn = 150; lado = 1; granadas = 10; mortos = 0; chefe = 0; inv = 90; aviso = 90;
             veic = fase == 6 ? 2 : 0; vhp = fase == 6 ? 10 : 8; tqx = fase == 6 ? -1 : 430;
             if (veic == 2) { py = CH + 14; px = 90; }
         }
