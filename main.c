@@ -1,4 +1,4 @@
-/* Operacao Selva: 3 fases e chefes. Precisa do arquivo arte3.bin. */
+/* Operacao Selva: 3 fases e chefes. Precisa do arquivo arte4.bin. */
 #include <pspkernel.h>
 #include <pspdisplay.h>
 #include <pspge.h>
@@ -34,7 +34,7 @@ static void ret(int x, int y, int l, int a, unsigned int c) {
     for (; y < y2; y++)
         for (i = x; i < x2; i++) buf[y * 512 + i] = c;
 }
-__asm__(".section .rodata\n.balign 4\n.global arte\narte:\n.incbin \"arte3.bin\"\n.previous\n");
+__asm__(".section .rodata\n.balign 4\n.global arte\narte:\n.incbin \"arte4.bin\"\n.previous\n");
 extern const unsigned char arte[];
 enum { HERO = 0, SOLD = 8, TANK = 16, GRAN = 24, BG = 25, TITULO = 27, APERTE, FASE1, FIM = 32, VIT, CHEFE, AGACHA = 35, PLAT, BLOCO, MIRA, TXT = 46 };
 enum { T_JOGAR = TXT, T_CONTR, T_FACIL, T_NORMAL, T_DIFIC, T_CONT, T_REIN, T_SAIR, T_PAUSA, T_PULAR, T_ATIRAR, T_GRAN, T_VOLTAR, T_APERTE, T_BOTAO };
@@ -258,6 +258,44 @@ static void explode(int x, int y, int g) {
     if (e) { e->on = 1; e->x = x; e->y = y; e->t = 0; e->vx = g; }
 }
 
+/* placar: coracao e granada, seguidos de "x" e a quantidade */
+static void contador(int x, int y, int n) {
+    static const int d[10] = {31599,11415,29671,29647,23497,31183,31215,29257,31727,31695};
+    int i, k, c, v[2] = { n / 10, n % 10 };
+    for (k = 1; k >= 0; k--) /* sombra e depois o "x" branco */
+        for (i = 0; i < 5; i++) {
+            unsigned int cor = k ? RGB(20, 10, 10) : RGB(255, 255, 255);
+            ret(x + i * 2 + k, y + 4 + i * 2 + k, 2 + k, 2 + k, cor);
+            ret(x + 8 - i * 2 + k, y + 4 + i * 2 + k, 2 + k, 2 + k, cor);
+        }
+    x += 14;
+    for (c = v[0] ? 0 : 1; c < 2; c++, x += 12)
+        for (i = 0; i < 15; i++)
+            if (d[v[c]] >> (14 - i) & 1) {
+                ret(x + i % 3 * 3 + 1, y + i / 3 * 3 + 1, 3, 3, RGB(20, 10, 10));
+                ret(x + i % 3 * 3, y + i / 3 * 3, 3, 3, RGB(255, 255, 255));
+            }
+}
+static void coracao(int x, int y) {
+    static const char *h[9] = { ".kk...kk.", "krrk.krrk", "krwrkrrrk", "krrrrrrrk", "krrrrrrrk", ".krrrrrk.", "..krrrk..", "...krk...", "....k...." };
+    int i, j;
+    for (j = 0; j < 9; j++)
+        for (i = 0; i < 9; i++)
+            if (h[j][i] != '.')
+                ret(x + i * 2, y + j * 2, 2, 2, h[j][i] == 'k' ? RGB(30, 5, 5) : h[j][i] == 'w' ? RGB(255, 200, 200) : RGB(230, 40, 50));
+}
+static void icone_granada(int x, int y) { /* mesmo desenho do jogo, em dobro */
+    const int *e = (const int *)(arte + 4 + GRAN * 16);
+    const unsigned int *p = (const unsigned int *)(arte + e[3]);
+    int i, j;
+    for (j = 0; j < e[1]; j++)
+        for (i = 3; i < e[0]; i++) /* sem os riscos de movimento */
+            if (p[j * e[0] + i] >> 24) ret(x + i * 2 - 1, y + j * 2 - 1, 4, 4, RGB(235, 240, 210)); /* contorno claro */
+    for (j = 0; j < e[1]; j++)
+        for (i = 3; i < e[0]; i++) /* sem os riscos de movimento */
+            if (p[j * e[0] + i] >> 24) ret(x + i * 2, y + j * 2, 2, 2, p[j * e[0] + i]);
+}
+
 int main(void) {
     int th = sceKernelCreateThread("cb", threadSaida, 0x11, 0xFA0, 0, NULL);
     if (th >= 0) sceKernelStartThread(th, 0, NULL);
@@ -379,7 +417,7 @@ int main(void) {
                 Obj *o = livre(tiro, NT);
                 if (o) {
                     o->on = 1; espera = 7; fogo = 10; toca(S_TIRO);
-                    mira = cima ? (pele >= 4 && !(anda && !noar) ? 2 : 1) : (baixo && noar) ? 3 : 0;
+                    mira = cima ? (!(anda && !noar) ? 2 : 1) : (baixo && noar) ? 3 : 0;
                     o->x = px + (mira == 0 ? 36 : mira == 1 ? 28 : mira == 2 ? 9 : 24) * lado;
                     o->y = py - (mira == 2 ? 72 : mira == 1 ? 58 : mira == 3 ? 22 : agacha ? 30 : 40);
                     o->vx = mira == 0 ? 11 * lado : mira == 2 ? 0 : 8 * lado;
@@ -558,8 +596,8 @@ int main(void) {
                 if (faca) f = FACA + (faca > 13 ? 1 : faca > 6 ? 2 : 3);
                 else if (lanca) f = HERO + 7;
                 else if (agacha) f = MIRA + 4 + (anda ? t / 8 % 2 : 0);
-                else if (noar) f = baixo ? MIRA + 6 : cima ? (pele >= 4 ? CIMA : MIRA + 3) : fogo ? MIRA : HERO + 5;
-                else if (cima) f = anda ? MIRA + 7 : CIMA + (fogo && pele < 4 ? t / 4 % 3 : 0);
+                else if (noar) f = baixo ? MIRA + 6 : cima ? CIMA : fogo ? MIRA : HERO + 5;
+                else if (cima) f = anda ? MIRA + 7 : CIMA;
                 else if (anda) f = fogo ? MIRA + 1 + t / 8 % 2 : HERO + t / 8 % 4;
                 else f = fogo ? MIRA : HERO + 4;
                 spr(f, px - cam, py, lado, 0);
@@ -583,8 +621,10 @@ int main(void) {
                 if (estado != PAUSA && ++boom[i].t > 30) boom[i].on = 0;
             }
         if (estado != MENU) {
-            for (i = 0; i < vidas; i++) { ret(8 + i * 18, 8, 14, 14, RGB(20, 10, 10)); ret(10 + i * 18, 10, 10, 10, RGB(225, 45, 45)); }
-            for (i = 0; i < granadas; i++) ret(8 + i * 9, 27, 6, 8, RGB(70, 110, 40));
+            coracao(8, 7);
+            contador(30, 8, vidas > 0 ? vidas : 0);
+            icone_granada(4, 29);
+            contador(34, 32, granadas);
             numero(W - 66, 8, pontos);
             if (!chefe) { ret(170, 10, 140, 4, RGB(20, 10, 10)); ret(170, 10, cam * 140 / FIMFASE, 4, RGB(255, 210, 60)); }
             if (chefe) { ret(138, 8, 204, 12, RGB(20, 10, 10)); ret(140, 10, 200 * cvida / cmax, 8, RGB(240, 60, 40)); }
