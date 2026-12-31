@@ -39,12 +39,23 @@ enum { HERO = 0, SOLD = 8, TANK = 16, GRAN = 24, BG = 25, TITULO = 27, APERTE, F
 enum { T_JOGAR = TXT, T_CONTR, T_FACIL, T_NORMAL, T_DIFIC, T_CONT, T_REIN, T_SAIR, T_PAUSA, T_PULAR, T_ATIRAR, T_GRAN, T_VOLTAR, T_APERTE, T_BOTAO };
 enum { FACA = 66, CIMA = 70, T_PERS = 74, T_AZUL };
 enum { BG2 = 79, PLAT2 = 82, FASE4 = 85 };
+enum { BIA = 86, T_BIA = 110, SOMBRA = 111, T_SOMBRA = 135 };
 static int pele; /* personagem escolhido */
 #define FIMFASE 3600
 #define LF (W * 4)
 
 /* desenha o quadro n; ancora no centro do corpo (x) e nos pes (y) */
 static void spr(int n, int x, int y, int lado, int branco) {
+    if (pele >= 4) {
+        int base = pele == 4 ? BIA : SOMBRA;
+        if (n < 8) n = (pele == 5 && n == 4) ? base + 8 : base + n;
+        else if (n >= 38 && n < 46) n = base + 8 + n - 38;
+        else if (n >= FACA && n < T_PERS) {
+            n -= FACA;
+            if (pele == 5 && n >= 1 && n <= 3) n = 4 - n; /* golpe: alto, corte, estocada */
+            n += base + 16;
+        }
+    }
     const int *e = (const int *)(arte + 4 + n * 16);
     int w = e[0], h = e[1], i, j;
     const unsigned int *p = (const unsigned int *)(arte + e[3]);
@@ -234,7 +245,7 @@ int main(void) {
         int nova = -1;
         if (estado != JOGO) {
             int itens = 4;
-            if (estado == MENU && sel == 1 && (novo & (PSP_CTRL_LEFT | PSP_CTRL_RIGHT))) pele = (pele + ((novo & PSP_CTRL_LEFT) ? 3 : 1)) % 4;
+            if (estado == MENU && sel == 1 && (novo & (PSP_CTRL_LEFT | PSP_CTRL_RIGHT))) pele = (pele + ((novo & PSP_CTRL_LEFT) ? 5 : 1)) % 6;
             int ok = (novo & (PSP_CTRL_CROSS | PSP_CTRL_START)) != 0;
             if (estado == PERDEU || estado == VENCEU) {
                 if (ok && (novo & PSP_CTRL_START)) { estado = MENU; sel = 0; }
@@ -249,7 +260,7 @@ int main(void) {
                 if (novo & PSP_CTRL_DOWN) sel = (sel + 1) % itens;
                 if (estado == MENU && ok) {
                     if (sel == 0) { estado = JOGO; vidas = 7 - dif * 2; pontos = 0; nova = 0; }
-                    else if (sel == 1) pele = (pele + 1) % 4;
+                    else if (sel == 1) pele = (pele + 1) % 6;
                     else if (sel == 2) { estado = CONTROLES; volta = MENU; sel = 0; }
                     else dif = (dif + 1) % 3;
                 } else if (estado == PAUSA) {
@@ -322,11 +333,11 @@ int main(void) {
                 Obj *o = livre(tiro, NT);
                 if (o) {
                     o->on = 1; espera = 7; fogo = 10;
-                    mira = cima ? 1 : (baixo && noar) ? 3 : 0;
-                    o->x = px + (mira == 0 ? 36 : mira == 1 ? 28 : 24) * lado;
-                    o->y = py - (mira == 1 ? 58 : mira == 3 ? 22 : agacha ? 30 : 40);
-                    o->vx = mira == 0 ? 11 * lado : 8 * lado;
-                    o->vy = mira == 1 ? -9 : mira == 3 ? 8 : 0;
+                    mira = cima ? (pele >= 4 && !(anda && !noar) ? 2 : 1) : (baixo && noar) ? 3 : 0;
+                    o->x = px + (mira == 0 ? 36 : mira == 1 ? 28 : mira == 2 ? 9 : 24) * lado;
+                    o->y = py - (mira == 2 ? 72 : mira == 1 ? 58 : mira == 3 ? 22 : agacha ? 30 : 40);
+                    o->vx = mira == 0 ? 11 * lado : mira == 2 ? 0 : 8 * lado;
+                    o->vy = mira == 2 ? -11 : mira == 1 ? -9 : mira == 3 ? 8 : 0;
                 }
             }
             if ((novo & mapa[2]) && !gran.on && granadas) {
@@ -472,8 +483,8 @@ int main(void) {
                 if (faca) f = FACA + (faca > 13 ? 1 : faca > 6 ? 2 : 3);
                 else if (lanca) f = HERO + 7;
                 else if (agacha) f = MIRA + 4 + (anda ? t / 8 % 2 : 0);
-                else if (noar) f = baixo ? MIRA + 6 : cima ? MIRA + 3 : fogo ? MIRA : HERO + 5;
-                else if (cima) f = anda ? MIRA + 7 : CIMA + (fogo ? t / 4 % 3 : 0);
+                else if (noar) f = baixo ? MIRA + 6 : cima ? (pele >= 4 ? CIMA : MIRA + 3) : fogo ? MIRA : HERO + 5;
+                else if (cima) f = anda ? MIRA + 7 : CIMA + (fogo && pele < 4 ? t / 4 % 3 : 0);
                 else if (anda) f = fogo ? MIRA + 1 + t / 8 % 2 : HERO + t / 6 % 4;
                 else f = fogo ? MIRA : HERO + 4;
                 spr(f, px - cam, py, lado, 0);
@@ -519,7 +530,7 @@ int main(void) {
             for (i = 0; i < n; i++) {
                 int y = y0 + i * 26;
                 if (i == sel) ret(140, y, 200, 22, espera_botao ? RGB(200, 60, 40) : RGB(190, 120, 30));
-                if (estado == MENU && i == 1) { spr(T_PERS, 195, y + 20, 1, 0); spr(T_AZUL + pele, 295, y + 20, 1, 0); }
+                if (estado == MENU && i == 1) { spr(T_PERS, 195, y + 20, 1, 0); spr(pele == 5 ? T_SOMBRA : pele == 4 ? T_BIA : T_AZUL + pele, 295, y + 20, 1, 0); }
                 else if (estado == MENU) centro(i == 0 ? T_JOGAR : i == 2 ? T_CONTR : T_FACIL + dif, y + 20);
                 else if (estado == PAUSA) centro(i == 0 ? T_CONT : i == 1 ? T_CONTR : i == 2 ? T_REIN : T_SAIR, y + 20);
                 else if (i == 3) centro(T_VOLTAR, y + 20);
