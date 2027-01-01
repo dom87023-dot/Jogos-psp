@@ -80,7 +80,7 @@ static int threadSom(SceSize n_, void *p_) {
     return 0;
 }
 static int pele; /* personagem escolhido */
-#define FIMFASE 3600
+#define FIMFASE (fase == 6 ? 3600 : 9600)
 #define LF (W * 4)
 
 /* desenha o quadro n; ancora no centro do corpo (x) e nos pes (y) */
@@ -141,7 +141,7 @@ static void cenario(int cam) {
 
 /* RELEVO: chao ondulado, sem degraus. {posicao, altura} em um ciclo de 960 */
 #define RELEVO_INI 600
-#define RELEVO_FIM 3480 /* a arena do chefe continua plana */
+#define RELEVO_FIM (FIMFASE - 120) /* a arena do chefe continua plana */
 static const short perfil[][2] = { {0,0},{90,14},{170,8},{270,28},{340,32},{450,10},{520,15},{600,2},{680,7},{780,26},{860,18},{960,0} };
 static int relevo(int x, int fase) {
     if (fase == 6 || x < RELEVO_INI || x >= RELEVO_FIM) return 0;
@@ -187,7 +187,7 @@ static int obstaculo(int i, int fase, int *x, int *y, int *l) {
     if (*y < 90) *y = 90; /* nao deixa sair da tela */
     return p[3];
 }
-#define NOBS 22
+#define NOBS 62
 /* superficie mais alta abaixo dos pes */
 static int piso(int px, int pes, int fase) {
     int i, x, y, l, r = solo(px, fase);
@@ -425,6 +425,40 @@ static void tela_morte(int seg, int inimigos, int pontos) {
     centro(APERTE, 245);
 }
 
+/* MISSOES: a tela trava ate cumprir. 5 por fase, em ordem diferente a cada fase */
+enum { M_ONDA, M_REFEM, M_BOMBA, M_ANTENA, M_HELI };
+static const char *const M_TEXTO[5] = { "SOBREVIVA AO ATAQUE", "SALVE O REFEM: ATIRE NA JAULA", "DESARME A BOMBA: SEGURE BAIXO", "DESTRUA A ANTENA", "ABATA O HELICOPTERO" };
+/* letras 3x5: cada digito octal e uma linha */
+static void texto(const char *s, int y, unsigned int cor) {
+    static const int f[26] = { 025755,065656,034443,065556,074647,074644,034553,055755,072227,011152,055655,044447,057755,
+        065555,025552,065644,025573,065655,034216,072222,055557,055552,055775,055255,055222,071247 };
+    int x = W / 2 - (int)strlen(s) * 4, i, sombra;
+    for (; *s; s++, x += 8)
+        for (sombra = 1; sombra >= 0; sombra--)
+            for (i = 0; i < 15; i++) {
+                int bit = *s == ':' ? (i == 4 || i == 10) : *s >= 'A' && *s <= 'Z' && (f[*s - 'A'] >> (14 - i) & 1);
+                if (bit) ret(x + i % 3 * 2 + sombra, y + i / 3 * 2 + sombra, 2, 2, sombra ? RGB(20, 10, 10) : cor);
+            }
+}
+static void desenha_missao(int tipo, int x, int chao, int vida, int t, int prog, int tempo) {
+    int i;
+    if (tipo == M_REFEM) {
+        spr((pele == 4 ? SOMBRA : BIA) + 4, x, chao, -1, 0);
+        for (i = -24; i <= 24; i += 8) ret(x + i, chao - 62, 2, 62, RGB(90, 90, 100));
+        ret(x - 26, chao - 66, 54, 5, RGB(60, 60, 70)); ret(x - 26, chao - 3, 54, 4, RGB(60, 60, 70));
+    } else if (tipo == M_ANTENA) {
+        for (i = 0; i < 88; i += 8) { ret(x - 16 + i / 8, chao - i - 8, 3, 9, RGB(70, 70, 80)); ret(x + 14 - i / 8, chao - i - 8, 3, 9, RGB(70, 70, 80)); ret(x - 14 + i / 8, chao - i - 8, 28 - i / 4, 2, RGB(160, 160, 170)); }
+        ret(x - 1, chao - 106, 3, 20, RGB(160, 160, 170)); ret(x - 4, chao - 112, 9, 8, t % 30 < 15 ? RGB(255, 40, 40) : RGB(110, 20, 20));
+    } else if (tipo == M_BOMBA) {
+        disco(x, chao - 14, 14, RGB(35, 35, 40), 0); ret(x - 5, chao - 33, 10, 7, RGB(90, 90, 100));
+        ret(x - 3, chao - 17, 7, 7, t % 20 < 10 ? RGB(255, 40, 40) : RGB(110, 20, 20));
+        contador(x - 20, chao - 58, tempo / 60);
+        ret(x - 30, chao - 70, 60, 6, RGB(20, 10, 10)); ret(x - 29, chao - 69, 58 * prog / 180, 4, RGB(80, 230, 100));
+        return;
+    } else return;
+    ret(x - 30, chao - 122, 60, 6, RGB(20, 10, 10)); ret(x - 29, chao - 121, 58 * (vida > 0 ? vida : 0) / (tipo == M_ANTENA ? 25 : 16), 4, RGB(240, 60, 40));
+}
+
 int main(void) {
     int th = sceKernelCreateThread("cb", threadSaida, 0x11, 0xFA0, 0, NULL);
     if (th >= 0) sceKernelStartThread(th, 0, NULL);
@@ -444,6 +478,7 @@ int main(void) {
     int veic = 0, vhp = 8, tqx = 430, comb = 1800, bomba = 0;
     int parou = 0, cam_antes = 0, onda = 0;
     int tempo = 0, abatidos = 0, zera = 0;
+    int missao = -1, feitas = 0, mx = 0, mvida = 0, mortos0 = 0, prog = 0, prazo = 0, trava = 0, ok_msg = 0;
     unsigned int mapa[3] = { PSP_CTRL_CROSS, PSP_CTRL_SQUARE, PSP_CTRL_CIRCLE };
     carrega(0);
 
@@ -548,6 +583,34 @@ int main(void) {
                 if (veic != 2 && lado > 0 && px - cam > 150) cam++;
             }
             if (fase == 6 && !veic && cam > CAIS && cam < CAIS2 - W) cam = CAIS;
+            if (missao >= 0 && cam > trava) cam = trava; /* tela travada na missao */
+            if (fase != 6 && !chefe && missao < 0 && feitas < 5 && cam >= 1500 + feitas * 1700) {
+                missao = (feitas + fase) % 5;
+                if (missao == M_HELI && (!EXTRAS || fase == 4)) missao = M_ONDA;
+                trava = cam; mx = cam + 340; mortos0 = mortos; prog = 0; prazo = 25 * 60;
+                mvida = missao == M_ANTENA ? 25 : 16; onda = 80; toca(S_ALARME);
+                if (missao == M_HELI && !heli.on) { memset(&heli, 0, sizeof heli); heli.on = 1; heli.x = W + 100; heli.y = 110; heli.vida = 10 + dif * 5; }
+            }
+            if (missao >= 0) {
+                int fim = 0;
+                if (missao == M_ONDA) fim = mortos - mortos0 >= 6 + dif * 2;
+                else if (missao == M_HELI) fim = !heli.on;
+                else if (missao == M_BOMBA) {
+                    if (!veic && !noar && baixo && px > mx - 34 && px < mx + 34) prog++; else prog = 0;
+                    fim = prog >= 180;
+                    if (!fim && --prazo <= 0) { explode(mx, solo(mx, fase) - 30, 3); treme = 20; vidas--; inv = 120; toca(S_DANO); prazo = 25 * 60; }
+                } else fim = mvida <= 0;
+                if (fim) { /* recompensa */
+                    if (missao == M_ANTENA) { explode(mx, solo(mx, fase) - 50, 3); treme = 14; }
+                    if (missao == M_REFEM) { vidas++; granadas += 5; }
+                    granadas += 3; pontos += 1000; missao = -1; feitas++; ok_msg = 100; toca(S_MENU);
+                }
+            }
+            if (ok_msg) ok_msg--;
+            /* nas fases 2, 4 e 6 o chefe chama apoio aereo */
+            if (EXTRAS && chefe && !cmorre && (fase & 1) && !heli.on && t % 600 == 0) {
+                memset(&heli, 0, sizeof heli); heli.on = 1; heli.x = W + 100; heli.y = 110; heli.vida = 8; onda = 80; toca(S_ALARME);
+            }
             if (espera) espera--;
             if (lanca) lanca--;
             if (inv) inv--;
@@ -623,7 +686,7 @@ int main(void) {
             }
             int vivos = 0;
             for (i = 0; i < NI; i++) if (ini[i].on && !ini[i].morre) vivos++;
-            if (!chefe && cam >= prox_spawn && vivos < D_VIVOS[dif] && !(fase == 6 && !veic && cam > CAIS - 300 && cam <= CAIS) && !(veic == 2 && cam > CAIS2 - 500)) {
+            if (!chefe && (cam >= prox_spawn || (missao >= 0 && missao != M_HELI && t % 80 == 0)) && vivos < D_VIVOS[dif] && !(fase == 6 && !veic && cam > CAIS - 300 && cam <= CAIS) && !(veic == 2 && cam > CAIS2 - 500)) {
                 prox_spawn = cam + D_PASSO[dif] - fase * 10;
                 Obj *o = livre(ini, NI);
                 if (o) { memset(o, 0, sizeof *o); o->on = 1; o->x = cam + W + 30; o->y = solo(o->x, fase); o->vx = -1; prox_tipo++; o->tipo = prox_tipo % D_ESPECIAL[dif] ? 0 : (fase && prox_tipo / D_ESPECIAL[dif] % 2) ? 1 : 2;
@@ -723,6 +786,9 @@ int main(void) {
                 if (o->on && heli.on && !heli.morre && o->x > cam + heli.x - 55 && o->x < cam + heli.x + 55 && o->y > heli.y - 62 && o->y < heli.y) {
                     o->on = 0; heli.vida -= o->tipo ? 6 : 1; heli.bate = 3; faiscas(o->x, o->y);
                 }
+                if (o->on && (missao == M_REFEM || missao == M_ANTENA) && mvida > 0 && o->x > mx - 24 && o->x < mx + 24 && o->y > solo(mx, fase) - 112 && o->y < solo(mx, fase)) {
+                    o->on = 0; mvida -= o->tipo ? 6 : 1; faiscas(o->x, o->y);
+                }
                 o = &bala[i];
                 if (o->on) {
                     o->x += o->vx;
@@ -742,10 +808,6 @@ int main(void) {
                     }
                 }
             }
-            if (EXTRAS && !heli.ja && !chefe && cam >= 1500 && fase != 4 && fase != 6) {
-                memset(&heli, 0, sizeof heli);
-                heli.on = heli.ja = 1; heli.x = W + 100; heli.y = 110; heli.vida = 10 + dif * 5; onda = 80; toca(S_ALARME);
-            }
             if (heli.on) {
                 int hw = cam + heli.x;
                 if (heli.bate) heli.bate--;
@@ -754,7 +816,7 @@ int main(void) {
                     if (++heli.morre % 10 == 0) explode(hw, heli.y - 30, 1);
                     if (heli.y >= solo(hw, fase)) { explode(hw, heli.y - 30, 3); treme = 16; heli.on = 0; }
                 } else {
-                    int sai = ++heli.t > 900 || chefe; /* vai embora se demorar */
+                    int sai = ++heli.t > 1500; /* vai embora se demorar */
                     int alvo = sai ? -140 : 300 + ((heli.t / 150) & 1) * 110;
                     if (heli.x > alvo) heli.x -= 2; else if (heli.x < alvo) heli.x += 1;
                     heli.y = 106 + (heli.t / 3 % 16 < 8 ? heli.t / 3 % 16 : 16 - heli.t / 3 % 16);
@@ -767,7 +829,7 @@ int main(void) {
                 }
             }
             /* parado sem inimigos: mostra AVANCE */
-            parou = (cam - cam_antes > 1 || cam < cam_antes || vivos || heli.on || chefe) ? 0 : parou + 1;
+            parou = (cam - cam_antes > 1 || cam < cam_antes || vivos || heli.on || chefe || missao >= 0) ? 0 : parou + 1;
             cam_antes = cam;
             if (onda) onda--;
             if (gran.on) {
@@ -778,6 +840,7 @@ int main(void) {
                 if (boomg) {
                     gran.on = 0;
                     explode(gran.x, gran.y - 14, 3); treme = 14;
+                    if ((missao == M_REFEM || missao == M_ANTENA) && gran.x > mx - 70 && gran.x < mx + 70) mvida -= 8;
                     for (j = 0; j < NI; j++)
                         if (ini[j].on && !ini[j].morre && ini[j].x > gran.x - 65 && ini[j].x < gran.x + 65 && ini[j].y > gran.y - 70 && ini[j].y < gran.y + 90) {
                             ini[j].morre = 1; mortos++; pontos += 100;
@@ -810,7 +873,7 @@ int main(void) {
             zera = 0;
             fase = nova; carrega(fase);
             memset(tiro, 0, sizeof tiro); memset(bala, 0, sizeof bala); memset(ini, 0, sizeof ini);
-            memset(boom, 0, sizeof boom); memset(part, 0, sizeof part); memset(&heli, 0, sizeof heli); parou = onda = cam_antes = 0;
+            memset(boom, 0, sizeof boom); memset(part, 0, sizeof part); memset(&heli, 0, sizeof heli); parou = onda = cam_antes = 0; missao = -1; feitas = ok_msg = 0;
             gran.on = 0; px = 80; py = CH; vy = 0; cam = 0; prox = 0; prox_spawn = 150; lado = 1; granadas = 10; mortos = 0; chefe = 0; inv = 90; aviso = 90;
             veic = 0; vhp = 8; comb = 1800; bomba = 0; tqx = (fase == 0 || fase == 2 || fase == 4) ? 430 : -1;
         }
@@ -853,6 +916,7 @@ int main(void) {
                     spr(BOINA + f, o->x - cam, o->y, o->vx, o->morre && o->morre < 6);
                 } else spr(base + f, o->x - cam, o->y, o->vx, o->morre && o->morre < 6);
             }
+            if (missao >= 0) desenha_missao(missao, mx - cam, solo(mx, fase), mvida, t, prog, prazo);
             if (tqx >= 0 && veic != 1) { /* tanque parado esperando */
                 spr(TQ + (vhp <= 3 ? 6 : 0), tqx - cam, solo(tqx, fase) + 1, 1, bomba && t / 6 % 2);
                 if (t % 40 < 28) for (i = 0; i < 8; i++) ret(tqx - cam - i, solo(tqx, fase) - 98 + i, i * 2 + 1, 1, RGB(255, 230, 60));
@@ -914,7 +978,13 @@ int main(void) {
             contador(34, 32, granadas);
             numero(W - 66, 8, pontos);
             spr(T_PONTOS, W - 36, 44, 1, 0);
-            if (estado == JOGO && onda && onda % 20 < 14) centro(T_ONDA, 90);
+            if (estado == JOGO && onda && onda % 20 < 14) centro(T_ONDA, 110);
+            if (estado == JOGO && missao >= 0) {
+                texto(M_TEXTO[missao], 46, RGB(255, 225, 70));
+                if (missao == M_ONDA) contador(W / 2 - 20, 60, 6 + dif * 2 - (mortos - mortos0));
+                if (missao == M_BOMBA && veic) texto("SAIA DO TANQUE", 62, RGB(255, 255, 255));
+            }
+            if (estado == JOGO && ok_msg) texto("MISSAO CUMPRIDA", 60, RGB(120, 255, 130));
             if (estado == JOGO && parou > 150 && t % 40 < 26) spr(T_AVANCE, W - 80, 130, 1, 0);
             if (!chefe) { ret(170, 10, 140, 4, RGB(20, 10, 10)); ret(170, 10, cam * 140 / FIMFASE, 4, RGB(255, 210, 60)); }
             if (chefe) { ret(138, 8, 204, 12, RGB(20, 10, 10)); ret(140, 10, 200 * cvida / cmax, 8, RGB(240, 60, 40)); }
