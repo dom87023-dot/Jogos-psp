@@ -1,4 +1,4 @@
-/* Operacao Selva: 7 fases, tanque, barco e chefes. Precisa do arquivo arte11.bin. */
+/* Operacao Selva: 7 fases, tanque, barco e chefes. Precisa do arquivo arte9.bin. */
 #include <pspkernel.h>
 #include <pspdisplay.h>
 #include <pspge.h>
@@ -34,7 +34,7 @@ static void ret(int x, int y, int l, int a, unsigned int c) {
     for (; y < y2; y++)
         for (i = x; i < x2; i++) buf[y * 512 + i] = c;
 }
-__asm__(".section .rodata\n.balign 4\n.global arte\narte:\n.incbin \"arte11.bin\"\n.previous\n");
+__asm__(".section .rodata\n.balign 4\n.global arte\narte:\n.incbin \"arte9.bin\"\n.previous\n");
 extern const unsigned char arte[];
 enum { HERO = 0, SOLD = 8, TANK = 16, GRAN = 24, BG = 25, TITULO = 27, APERTE, FASE1, FIM = 32, VIT, CHEFE, AGACHA = 35, PLAT, BLOCO, MIRA, TXT = 46 };
 enum { T_JOGAR = TXT, T_CONTR, T_FACIL, T_NORMAL, T_DIFIC, T_CONT, T_REIN, T_SAIR, T_PAUSA, T_PULAR, T_ATIRAR, T_GRAN, T_VOLTAR, T_APERTE, T_BOTAO };
@@ -46,8 +46,8 @@ enum { TQ = 169, BT = 177, BI = 185, BB = 193, BGRIO = 201, T_RIO = 202, FASE7 =
 enum { BG2 = 79, PLAT2 = 82, FASE4 = 85 };
 enum { BIA = 86, T_BIA = 110, SOMBRA = 111, T_SOMBRA = 135, T_BRUTO = 136, T_FASE, T_SELVA, MISSAO = 142, FAQ = 143, GRN = 151 };
 
-/* sons (22050 Hz) guardados no pacote de arte, a partir do item 207 */
-#define SONS 207
+/* sons (22050 Hz) guardados no pacote de arte, sempre os ultimos 13 itens */
+#define SONS (*(const int *)arte - NS) /* total de itens do pacote menos os sons */
 #define NS 13
 enum { S_TIRO, S_BOOM, S_FACA, S_DANO, S_PULO, S_MENU, S_MORTE, S_CANHAO, S_MOTOR, S_SELVA, S_AGUA, S_VENTO, S_ALARME };
 static volatile int som_t[NS] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
