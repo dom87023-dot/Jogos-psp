@@ -471,11 +471,11 @@ int main(void) {
 
     int estado = MENU, fase = 0, px = 80, py = CH, vy = 0, lado = 1, cam = 0, t = 0, q = 0;
     int vidas = 5, inv = 0, espera = 0, pontos = 0, granadas = 10, cima = 0, lanca = 0, anda = 0;
-    int mortos = 0, aviso = 0, chefe = 0, cx = 0, cvida = 0, cmax = 1, cmorre = 0, bate = 0, i, j;
+    int mortos = 0, aviso = 0, chefe = 0, cx = 0, cvida = 0, cmax = 1, cmorre = 0, bate = 0, i, j, combo = 0, combo_t = 0;
     unsigned int antes = 0;
     int agacha = 0, baixo = 0, mira = 0, noar = 0, prox = 0, fogo = 0;
     int sel = 0, volta = MENU, espera_botao = 0, treme = 0, faca = 0, escolha = 0, prox_tipo = 0, prox_spawn = 150;
-    int veic = 0, vhp = 8, tqx = 430, comb = 1800, bomba = 0;
+    int veic = 0, vhp = 8, tqx = 430, comb = 1800, bomba = 0, hitpause = 0;
     int parou = 0, cam_antes = 0, onda = 0;
     int tempo = 0, abatidos = 0, zera = 0;
     int missao = -1, feitas = 0, mx = 0, mvida = 0, mortos0 = 0, prog = 0, prazo = 0, trava = 0, ok_msg = 0;
@@ -487,6 +487,9 @@ int main(void) {
         sceCtrlReadBufferPositive(&c, 1);
         unsigned int b = c.Buttons, novo = b & ~antes;
         antes = b;
+        /* combo: expira 60 frames sem novo acerto */
+        if (combo > 0 && t > combo_t + 60) combo = 0;
+        if (hitpause > 0) { hitpause--; continue; }
         if (estado != PAUSA) t++;
         int nova = -1;
         if (estado != JOGO) {
@@ -630,8 +633,7 @@ int main(void) {
                     for (i = 0; i < NI; i++) {
                         int d = (ini[i].x - px) * lado;
                         if (ini[i].on && !ini[i].morre && d > -8 && d < 54 && ini[i].y - py < 30 && py - ini[i].y < 30) {
-                            ini[i].morre = 1; mortos++; pontos += 200;
-                            explode(ini[i].x, ini[i].y - 36, 0);
+                            ini[i].morre = 1; mortos++; pontos += 200; combo++; combo_t = t; explode(ini[i].x, ini[i].y - 36, 0);
                         }
                     }
                     if (chefe && !cmorre && (cx - px) * lado > 0 && (cx - px) * lado < 100) { cvida -= 3; bate = 6; }
@@ -707,7 +709,7 @@ int main(void) {
                         Obj *sh = livre(bala, NT);
                         if (sh) { sh->on = 1; sh->x = o->x - 60; sh->y = CH - 22; sh->vx = -D_BALA[dif]; sh->vy = 0; sh->t = 1; }
                     }
-                    if (!inv && o->x - px < 90 && o->x - px > -90 && py > CH - 30) DANO;
+                    if (!inv && o->x - px < 90 && o->x - px > -90 && py > CH - 30) { DANO; px -= lado * 3; py += 2; }
                     continue;
                 }
                 if (veic == 1 && o->tipo == 2 && d < 55 && d > -55 && py > o->y - 40) { o->morre = 1; mortos++; pontos += 100; continue; }
@@ -716,7 +718,7 @@ int main(void) {
                     passo = 1;
                     if (!parede(o->x, nx, o->y, fase)) o->x = nx;
                     else if (o->y >= chao) o->vy = -12;
-                    if (!inv && d > -18 && d < 18 && py > o->y - 40 && py - 40 < o->y) { DANO; }
+                    if (!inv && d > -18 && d < 18 && py > o->y - 40 && py - 40 < o->y) { DANO; px -= lado * 3; py += 2; }
                 } else if (!o->parado && (d > 170 || d < -170)) {
                     int nx = o->x + o->vx * (dif == 0 ? (t & 1) : 1);
                     passo = 1; o->t = 0;
@@ -770,7 +772,10 @@ int main(void) {
                         if (e->on && !e->morre && o->x > e->x - meia && o->x < e->x + meia && o->y > e->y - alt && o->y < e->y) {
                             o->on = 0; estoura = o->tipo; faiscas(o->x, o->y);
                             if (e->tipo == 3 && !o->tipo && --e->baixo > 0) { explode(o->x, o->y, 1); continue; }
-                            e->morre = 1; mortos++; pontos += e->tipo == 3 ? 300 : 100;
+                            /* knockback moderado: empurra o inimigo na direcao do tiro */
+                            e->x += (o->vx > 0) ? 6 : (o->vx < 0) ? -6 : 0;
+                            e->y -= 3;
+                            e->morre = 1; mortos++; pontos += e->tipo == 3 ? 300 : 100; combo++; combo_t = t; hitpause = 1;
                         }
                     }
                     if (o->on && chefe && !cmorre && o->x > cx - 50 && o->x < cx + 60 && o->y > CH - 92) {
@@ -940,7 +945,7 @@ int main(void) {
                 else if (cima) f = anda ? MIRA + 7 : CIMA;
                 else if (anda) f = fogo ? MIRA + 1 + t / 8 % 2 : HERO + t / 8 % 4;
                 else f = fogo ? MIRA : HERO + 4;
-                spr(f, px - cam, py, lado, 0);
+                spr(f, px - cam, py, lado, inv > 0 ? 1 : 0);
             }
             for (i = 0; i < NT; i++) {
                 if (tiro[i].on) {
@@ -977,6 +982,7 @@ int main(void) {
             icone_granada(4, 29);
             contador(34, 32, granadas);
             numero(W - 66, 8, pontos);
+            if (combo > 0) numero(W - 66, 20, combo);
             spr(T_PONTOS, W - 36, 44, 1, 0);
             if (estado == JOGO && onda && onda % 20 < 14) centro(T_ONDA, 110);
             if (estado == JOGO && missao >= 0) {
