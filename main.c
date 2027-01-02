@@ -80,7 +80,7 @@ static int threadSom(SceSize n_, void *p_) {
     return 0;
 }
 static int pele; /* personagem escolhido */
-#define FIMFASE (fase == 6 ? 3600 : 9600)
+#define FIMFASE (fase == 6 ? 3600 : 18000)
 #define LF (W * 4)
 
 /* desenha o quadro n; ancora no centro do corpo (x) e nos pes (y) */
@@ -273,11 +273,12 @@ typedef struct { int on, x, y, vx, vy, t, morre, baixo, parado, tipo; } Obj;
 static Obj tiro[NT], bala[NT], ini[NI], gran, boom[8];
 /* dificuldade: {facil, normal, dificil} */
 static int dif = 1;
-static const int D_PASSO[3] = { 270, 200, 130 };  /* caminho entre um inimigo e outro */
-static const int D_VIVOS[3] = { 2, 4, 6 };        /* inimigos ao mesmo tempo */
-static const int D_CICLO[3] = { 160, 115, 75 };   /* intervalo de tiro */
+static const int D_PASSO[3] = { 250, 180, 110 };  /* caminho entre um inimigo e outro */
+static const int D_VIVOS[3] = { 3, 6, 9 };        /* inimigos ao mesmo tempo */
+static const int D_CICLO[3] = { 140, 100, 65 };   /* intervalo de tiro */
 static const int D_BALA[3] = { 3, 4, 6 };         /* velocidade do tiro inimigo */
 static const int D_ESPECIAL[3] = { 5, 3, 2 };     /* 1 especial a cada N */
+static const int D_EMBOSCADA[3] = { 8, 5, 3 };    /* chance de emboscada (1 em N) */
 static const int D_CHEFE[3] = { 120, 90, 55 };    /* intervalo do canhao */
 enum { MENU, JOGO, PERDEU, VENCEU, PAUSA, CONTROLES };
 static const unsigned int botoes[6] = { PSP_CTRL_CROSS, PSP_CTRL_SQUARE, PSP_CTRL_CIRCLE, PSP_CTRL_TRIANGLE, PSP_CTRL_LTRIGGER, PSP_CTRL_RTRIGGER };
@@ -469,7 +470,7 @@ int main(void) {
     sceCtrlSetSamplingCycle(0);
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
 
-    int estado = MENU, fase = 0, px = 80, py = CH, vy = 0, lado = 1, cam = 0, t = 0, q = 0;
+    int estado = MENU, fase = 0, px = 80, py = CH, vy = 0, vx = 0, lado = 1, cam = 0, t = 0, q = 0;
     int vidas = 5, inv = 0, espera = 0, pontos = 0, granadas = 10, cima = 0, lanca = 0, anda = 0;
     int mortos = 0, aviso = 0, chefe = 0, cx = 0, cvida = 0, cmax = 1, cmorre = 0, bate = 0, i, j, combo = 0, combo_t = 0;
     unsigned int antes = 0;
@@ -542,10 +543,23 @@ int main(void) {
                 int dx = 0;
                 if ((b & PSP_CTRL_LEFT) || c.Lx < 60) { dx = -1; lado = -1; }
                 if ((b & PSP_CTRL_RIGHT) || c.Lx > 195) { dx = 1; lado = 1; }
-                if (dx) {
-                    int nx = px + dx * (agacha ? 1 : 2);
+                /* aceleração / desaceleração suave (peso do personagem) */
+                int alvoVX = dx ? dx * (agacha ? 1 : 2) : 0;
+                if (noar) alvoVX = dx ? dx * 1 : 0; /* no ar: correção limitada */
+                if (alvoVX > vx) vx++;
+                else if (alvoVX < vx) vx--;
+                if (dx == 0) {
+                    if (vx > 0) vx--;
+                    else if (vx < 0) vx++;
+                }
+                if (vx != 0) {
+                    int nx = px + vx;
                     anda = 1;
                     if (veic || !parede(px, nx, py, fase)) px = nx;
+                    else { /* bateu na parede: perde um pouco de velocidade */
+                        if (vx > 0) vx--;
+                        else if (vx < 0) vx++;
+                    }
                 }
             }
             if (fase == 6 && !veic && cam <= CAIS) {
@@ -578,10 +592,14 @@ int main(void) {
                 }
                 if (anda && !noar && veic != 2 && t % 9 == 0) poeira(px - 10 * lado, py, 2);
             }
-            if (fase == 6 && veic == 2 && !chefe && cam < FIMFASE) { cam++; px++; } /* o rio empurra */
+            int vivos = 0;
+            for (i = 0; i < NI; i++) if (ini[i].on && !ini[i].morre) vivos++;
+            if (vivos == 0) {
+                if (fase == 6 && veic == 2 && !chefe && cam < FIMFASE) { cam++; px++; } /* o rio empurra */
+            }
             if (px < cam + 20) px = cam + 20;
             if (px > cam + W - 20) px = cam + W - 20;
-            if (!chefe) { /* camera suave, mostra mais do que vem pela frente */
+            if (!chefe && vivos == 0) { /* camera suave, mostra mais do que vem pela frente, apenas se ninguém vivo */
                 if (px - cam > 200) cam = px - 200;
                 if (veic != 2 && lado > 0 && px - cam > 150) cam++;
             }
@@ -681,19 +699,33 @@ int main(void) {
                     if (x > cam + W) break;
                     if (fase != 6 && !solido && prox % (dif == 0 ? 4 : 2) == 0) {
                         Obj *o = livre(ini, NI);
-                        if (o) { memset(o, 0, sizeof *o); o->on = 1; o->parado = 1; o->x = x + l / 2; o->y = y; o->vx = -1; }
+                        if (o) { memset(o, 0, sizeof *o); o->on = 1; o->parado = 1; o->x = x + l / 2; o->y = y; o->vx = -1; o->tipo = prox_tipo % D_ESPECIAL[dif] ? 0 : (fase && prox_tipo / D_ESPECIAL[dif] % 2) ? 1 : 2; }
                     }
                     prox++;
                 }
             }
-            int vivos = 0;
+            vivos = 0;
             for (i = 0; i < NI; i++) if (ini[i].on && !ini[i].morre) vivos++;
             if (!chefe && (cam >= prox_spawn || (missao >= 0 && missao != M_HELI && t % 80 == 0)) && vivos < D_VIVOS[dif] && !(fase == 6 && !veic && cam > CAIS - 300 && cam <= CAIS) && !(veic == 2 && cam > CAIS2 - 500)) {
                 prox_spawn = cam + D_PASSO[dif] - fase * 10;
+                prox_tipo++;
+                int emboscada = (prox_tipo % D_EMBOSCADA[dif] == 0);
                 Obj *o = livre(ini, NI);
-                if (o) { memset(o, 0, sizeof *o); o->on = 1; o->x = cam + W + 30; o->y = solo(o->x, fase); o->vx = -1; prox_tipo++; o->tipo = prox_tipo % D_ESPECIAL[dif] ? 0 : (fase && prox_tipo / D_ESPECIAL[dif] % 2) ? 1 : 2;
+                if (o) { memset(o, 0, sizeof *o); o->on = 1; 
+                    if (emboscada) { /* emboscada: nasce atrás do jogador */
+                        o->x = px - (lado > 0 ? 80 : -80);
+                        o->y = solo(o->x, fase);
+                        o->vx = lado; /* avança em direção ao jogador */
+                        o->tipo = 2; /* faqueiro para emboscada */
+                    } else {
+                        o->x = cam + W + 30;
+                        o->y = solo(o->x, fase);
+                        o->vx = -1;
+                        o->tipo = prox_tipo % D_ESPECIAL[dif] ? 0 : (fase && prox_tipo / D_ESPECIAL[dif] % 2) ? 1 : 2;
+                    }
                     if (EXTRAS && !o->tipo && prox_tipo % 3 == 1) o->tipo = 4;
-                    if (fase == 6 && veic == 2) { o->tipo = 3; o->baixo = 3; o->y = CH + 14; o->x = cam + W + 80; prox_spawn += 90; } }
+                    if (fase == 6 && veic == 2) { o->tipo = 3; o->baixo = 3; o->y = CH + 14; o->x = cam + W + 80; prox_spawn += 90; }
+                }
             }
             for (i = 0; i < NI; i++) {
                 Obj *o = &ini[i];
@@ -879,7 +911,7 @@ int main(void) {
             fase = nova; carrega(fase);
             memset(tiro, 0, sizeof tiro); memset(bala, 0, sizeof bala); memset(ini, 0, sizeof ini);
             memset(boom, 0, sizeof boom); memset(part, 0, sizeof part); memset(&heli, 0, sizeof heli); parou = onda = cam_antes = 0; missao = -1; feitas = ok_msg = 0;
-            gran.on = 0; px = 80; py = CH; vy = 0; cam = 0; prox = 0; prox_spawn = 150; lado = 1; granadas = 10; mortos = 0; chefe = 0; inv = 90; aviso = 90;
+            gran.on = 0; px = 80; py = CH; vy = 0; vx = 0; cam = 0; prox = 0; prox_spawn = 150; lado = 1; granadas = 10; mortos = 0; chefe = 0; inv = 90; aviso = 90;
             veic = 0; vhp = 8; comb = 1800; bomba = 0; tqx = (fase == 0 || fase == 2 || fase == 4) ? 430 : -1;
         }
 
